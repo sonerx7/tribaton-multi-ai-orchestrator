@@ -5,7 +5,7 @@ The lead (any of the three) writes a brief and calls `tribaton run`. tribaton pi
 available, prepends the worker rules, runs it under a hard time limit, falls back when a worker has no quota,
 records tokens and time, and shows it all live in a small window (`tribaton ui`).
 
-Author: Soner Çakır (github.com/sonerx7). License: AGPL-3.0-or-later (see LICENSE).
+Author: Soner Çakır (github.com/sonerx7). License: AGPL-3.0 with the Commons Clause (see LICENSE).
 Standard library only. Python 3.9+. Windows, macOS, Linux.
 State lives in $TRIBATON_HOME (default ~/.tribaton): jobs/<id>/, events.jsonl, ledger.tsv, workers.json.
 """

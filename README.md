@@ -10,7 +10,7 @@ small watch-tower window.
 ![python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![os](https://img.shields.io/badge/os-Windows%20%7C%20macOS%20%7C%20Linux-informational)
 ![deps](https://img.shields.io/badge/dependencies-none-success)
-![license](https://img.shields.io/badge/license-AGPL--3.0-blue)
+![license](https://img.shields.io/badge/license-AGPL--3.0%20%2B%20Commons%20Clause-blue)
 
 **Author / developer:** Soner Çakır · GitHub [@sonerx7](https://github.com/sonerx7)
 
@@ -322,4 +322,4 @@ overrides any worker's command, which is how the tests run without an AI account
 
 ---
 
-**Tribaton** · created and developed by **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · Licensed under [AGPL-3.0](LICENSE): any modified or hosted copy must stay open source under the same license.
+**Tribaton** · created and developed by **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · Licensed under [AGPL-3.0 with the Commons Clause](LICENSE): free to use, study and improve; every changed or hosted copy must stay open source under the same terms; selling it, or a service built on it, is not allowed.
