@@ -72,6 +72,7 @@ Diğer seçenekler: `--only claude,codex`, `--dry-run`, `--allow codex,gemini`.
 | Arka plandaki sunucuyu durdurmak | `tribaton ui --stop` (çalışan işler etkilenmez). Portu değiştirmek için `TRIBATON_PORT` kullanılır. |
 | Tek bir işi durdurmak | `tribaton stop <id>` veya penceredeki Stop düğmesi |
 | Bir AI'ı kapatmak | `~/.tribaton/routing.json` içinde `"enabled": {"codex": false}` |
+| Geçmişi temizlemek | `tribaton clean --days 7` (7 günden eski biten işler), `tribaton clean --all` (takibe sıfırdan başla); çalışan işler ve istatistik kalır. Eski geçmiş zaten 14 günde bir kendiliğinden silinir. |
 | Her şeyi kaldırmak | `python install.py --uninstall`, sonra `~/.tribaton` klasörünü silin |
 
 ## Günlük kullanım

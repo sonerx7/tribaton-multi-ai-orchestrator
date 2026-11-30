@@ -31,7 +31,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -1231,6 +1231,15 @@ class Handler(BaseHTTPRequestHandler):
         # A custom header cannot be sent cross-site without CORS, so other web pages cannot drive these actions.
         if self.headers.get("X-Tribaton") != "1":
             return self.reply({"error": "missing X-Tribaton header"}, 403)
+        if self.path == "/api/clean":  # {"session": id} | {"days": N} | {"all": true}
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if not (body.get("session") or body.get("days") or body.get("all")):
+                    return self.reply({"error": "say what to clean: session, days or all"}, 400)
+                return self.reply({"ok": True, **prune(float(body["days"]) if body.get("days") else None,
+                                                       str(body.get("session") or ""), bool(body.get("all")))})
+            except (ValueError, TypeError) as exc:
+                return self.reply({"error": str(exc)}, 400)
         if self.path == "/api/shutdown":  # `tribaton ui --stop`
             self.reply({"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -1273,23 +1282,95 @@ def port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def prune(days: float | None = None, session: str = "", everything: bool = False) -> dict:
+    """Delete finished history so ~/.tribaton never grows without end. Running and queued jobs are never touched;
+    the ledger (stats), settings and worker state are kept.
+    days: finished jobs and idle chats older than this; session: one chat; everything: start tracking from now."""
+    cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat(timespec="seconds") if days else None
+    live = {"running", "queued"}
+    removed_jobs, keep_sessions = 0, set()
+    for f in list(JOBS.glob("*/job.json")) if JOBS.exists() else []:
+        j = load_json(f, {})
+        if j.get("status") in live:
+            keep_sessions.add(j.get("session", ""))
+            continue
+        when = j.get("ended") or j.get("created") or ""
+        if everything or (session and j.get("session") == session) or (cutoff and when < cutoff):
+            shutil.rmtree(f.parent, ignore_errors=True)
+            removed_jobs += 1
+    data = load_json(SESSIONS, {})
+    gone = []
+    for sid, row in list(data.items()):
+        last = max(filter(None, [row.get("doing_t"), row.get("step_t"), row.get("named")]), default="")
+        if sid in keep_sessions:
+            continue
+        if everything or sid == session or (cutoff and last < cutoff and not row.get("busy")):
+            gone.append(sid)
+            data.pop(sid)
+    save_json(SESSIONS, data)
+    if EVENTS.exists():  # keep the feed short: drop everything (or the removed chat's lines), cap at 2000 lines
+        lines = [] if everything else EVENTS.read_text(encoding="utf-8", errors="replace").splitlines()
+        if session:
+            lines = [x for x in lines if f'"session": "{session}"' not in x]
+        EVENTS.write_text("".join(x + "\n" for x in lines[-2000:]), encoding="utf-8")
+    return {"jobs": removed_jobs, "chats": len(gone)}
+
+
+def auto_prune() -> None:
+    """Daily clean-up by `keep_days` in routing.json (default 14; 0 = keep everything)."""
+    while True:
+        days = float(config().get("keep_days", 14) or 0)
+        if days > 0:
+            try:
+                prune(days=days)
+            except Exception:
+                pass
+        time.sleep(24 * 3600)
+
+
+def cmd_clean(a) -> int:
+    if not (a.days or a.session or a.all):
+        raise SystemExit("say what to clean: --days N, --session ID or --all")
+    r = prune(a.days, a.session or "", a.all)
+    print(f"removed {r['jobs']} finished job(s) and {r['chats']} chat(s); running jobs and stats are kept")
+    return 0
+
+
 def cmd_serve(a) -> int:
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     print(f"tribaton dashboard on http://127.0.0.1:{a.port}")
     threading.Thread(target=lambda: (time.sleep(1), workers()), daemon=True).start()  # first probe
+    threading.Thread(target=auto_prune, daemon=True).start()
     srv.serve_forever()
     return 0
 
 
 def app_browser() -> str | None:
-    cands = ["msedge", "microsoft-edge", "chrome", "google-chrome", "chromium", "chromium-browser", "brave"]
-    if IS_WIN:
-        pf = [os.environ.get(k, "") for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
-        cands += [str(Path(p) / s) for p in pf if p for s in (r"Microsoft\Edge\Application\msedge.exe",
-                                                                r"Google\Chrome\Application\chrome.exe")]
-    if sys.platform == "darwin":
-        cands += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    """A Chromium browser for the small app window. `"browser"` in routing.json picks one ("chrome", "edge",
+    "brave", a full path, or "default" for a normal tab in the system browser); otherwise Chrome-family first and
+    Edge last, so Edge only opens when nothing else is installed."""
+    choice = str(config().get("browser", "")).strip()
+    if choice == "default":
+        return None
+    names = {"chrome": ["chrome", "google-chrome"], "edge": ["msedge", "microsoft-edge"], "brave": ["brave"],
+             "chromium": ["chromium", "chromium-browser"]}
+    win_paths = {"chrome": r"Google\Chrome\Application\chrome.exe", "edge": r"Microsoft\Edge\Application\msedge.exe",
+                 "brave": r"BraveSoftware\Brave-Browser\Application\brave.exe"}
+    order = ["chrome", "brave", "chromium", "edge"]
+    if choice in names:
+        order = [choice]
+    elif choice:
+        return choice if Path(choice).exists() else None
+    cands = []
+    for b in order:
+        cands += names[b]
+        if IS_WIN and b in win_paths:
+            pf = [os.environ.get(k, "") for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+            cands += [str(Path(p) / win_paths[b]) for p in pf if p]
+        if sys.platform == "darwin":
+            mac = {"chrome": "Google Chrome", "edge": "Microsoft Edge", "brave": "Brave Browser"}.get(b)
+            if mac:
+                cands.append(f"/Applications/{mac}.app/Contents/MacOS/{mac}")
     for c in cands:
         p = which(c) or (c if Path(c).exists() else None)
         if p:
@@ -1455,6 +1536,11 @@ def main(argv=None) -> int:
     se.add_argument("--parallel", type=int, help="tribaton jobs this worker may run at once")
     se.set_defaults(fn=cmd_settings)
     sub.add_parser("reset", help="clear worker cooldowns").set_defaults(fn=cmd_reset)
+    cl = sub.add_parser("clean", help="delete finished history (running jobs and stats are kept)")
+    cl.add_argument("--days", type=float, help="finished jobs and idle chats older than N days")
+    cl.add_argument("--session", help="one chat and its finished jobs")
+    cl.add_argument("--all", action="store_true", help="start tracking from now")
+    cl.set_defaults(fn=cmd_clean)
     hk = sub.add_parser("hook", help=argparse.SUPPRESS)  # Claude Code hook entry (stdin JSON)
     hk.set_defaults(fn=cmd_hook)
     sp = sub.add_parser("step", help="the lead's current phase, shown on its chat: tribaton step planning wave 2")

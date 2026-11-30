@@ -155,6 +155,19 @@ class E2E(unittest.TestCase):
         self.assertEqual((row["title"], row["doing"], row["busy"]), ("fix the parser", "Editing parser.py", True))
         self.assertEqual(row["activity"], [{"t": row["activity"][0]["t"], "text": "Editing parser.py", "n": 2}])
 
+    def test_clean_keeps_running_jobs_and_stats(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("claude_ok"), TRIBATON_SESSION="old-chat")
+        self.run_cli("run", "old", "--tier", "light", "--worker", "claude", "--text", "Goal: x", "--id", "t-old",
+                     "--workdir", str(self.work), env=env)
+        running = self.home / "jobs" / "t-live"
+        running.mkdir(parents=True)
+        (running / "job.json").write_text(json.dumps({"id": "t-live", "status": "running", "session": "s2"}))
+        p = self.run_cli("clean", "--all", env=env)
+        self.assertIn("removed 1 finished job", p.stdout)
+        self.assertFalse((self.home / "jobs" / "t-old").exists())
+        self.assertTrue(running.exists())
+        self.assertTrue((self.home / "ledger.tsv").read_text(encoding="utf-8").strip())  # stats survive
+
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
         p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)

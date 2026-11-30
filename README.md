@@ -24,6 +24,8 @@ small watch-tower window.
 
 ![Flow: who does what, and where it moved](docs/img/feature-tree.png)
 
+![Timeline: every chat as a branch tree over time](docs/screenshots/timeline.png)
+
 ![Chats: every chat in one window](docs/img/feature-sessions.png)
 
 ![Settings: speed modes and subagents](docs/img/feature-settings.png)
@@ -227,6 +229,7 @@ tribaton settings --speed fast                    # fast | normal | auto
 tribaton settings --worker codex --subagents off --parallel 1
 tribaton note "phase 2 started"                   # a line in the window's feed
 tribaton reset                                    # clear quota cooldowns
+tribaton clean --days 7                           # delete finished history older than 7 days (also: --session ID, --all)
 ```
 
 The brief (at most ~40 lines):
@@ -252,6 +255,7 @@ The full lead protocol: [docs/LEAD.md](docs/LEAD.md).
 tribaton ui                 # app window, 460x760
 tribaton ui --size 1400x860
 tribaton ui --browser       # a normal browser tab
+# routing.json "browser": "chrome" | "edge" | "brave" | "default" | <path>  (default: Chrome-family first, Edge last)
 tribaton ui --stop          # stop the background window server (jobs keep running)
 ```
 
