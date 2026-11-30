@@ -558,7 +558,7 @@ function updateFlow(stage) {
     const foot = card.querySelector(".aif"), sig = JSON.stringify([LANG, st.k, w.reason, w.cooldown_until, mine.length, jobs.filter(j => j.worker === w.id).map(j => j.id + j.status)]);
     if (foot.dataset.sig === sig) return; foot.dataset.sig = sig; foot.textContent = "";
     if (mine.length) return;
-    if (st.k === "cool") foot.append(h("div", "av2 cool", T("outSub")), btn("btn subtle react", T("reactivate"), () => reactivate(w.id), T("reactD")));
+    if (st.k === "cool") foot.append(h("div", "av2 cool", T("outSub")), btn("btn subtle react", T("reactShort"), () => reactivate(w.id), T("reactD")));
     const mineAll = jobsAll().filter(j => j.worker === w.id && FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)));
     const last = mineAll[0];
     if (last) {

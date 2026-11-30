@@ -720,3 +720,11 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .sheetp{margin:0;color:var(--mute);font-size:13.5px}
 .sheetck{display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer}
 .sheetc .acts{justify-content:flex-end}
+/* resting worker card: one column, nothing cramped */
+.aic.cool:not(.has){flex-wrap:nowrap}
+.aic.cool:not(.has) .aif{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin-top:10px}
+.aic.cool .aif .av2{color:var(--chk);font-weight:500}
+.aic.cool .aif .react{align-self:flex-start;white-space:nowrap;margin-top:0}
+.aic.cool .aif .lastj{width:100%}
+.aic.cool .aif > .mut{white-space:nowrap}
+.aic.cool .aif .lastj{min-width:0;overflow-wrap:anywhere}
