@@ -1096,7 +1096,7 @@ function renderGraph(box, quick) {
     Object.keys(st.nodes).forEach(id2 => { if (id2 !== "__lead" && !keep[id2]) { st.nodes[id2].remove(); delete st.nodes[id2]; } });
     const pos = gLayout(st, jobs, j => ({ w: st.nodes[j.id].offsetWidth || GW, h: st.nodes[j.id].offsetHeight || GH }));
     let maxX = 0, maxY = 0;
-    jobs.forEach(j => { const n = st.nodes[j.id], p = pos[j.id]; n.style.left = p.x + "px"; n.style.top = p.y + "px"; maxX = Math.max(maxX, p.x + n.offsetWidth); maxY = Math.max(maxY, p.y + n.offsetHeight); });
+    jobs.forEach(j => { const n = st.nodes[j.id], p = pos[j.id]; if (!isFinite(p.x)) p.x = 0; if (!isFinite(p.y)) p.y = 0; n.style.left = p.x + "px"; n.style.top = p.y + "px"; maxX = Math.max(maxX, p.x + n.offsetWidth); maxY = Math.max(maxY, p.y + n.offsetHeight); });
     if (lr) { lead.style.left = "10px"; lead.style.top = Math.max(0, maxY / 2 - 40) + "px"; } else { lead.style.left = Math.max(0, maxX / 2 - 100) + "px"; lead.style.top = "0px"; }
     maxX = Math.max(maxX, lead.offsetLeft + lead.offsetWidth); maxY = Math.max(maxY, lead.offsetTop + lead.offsetHeight);
     const Wd = maxX + 40, Ht = maxY + 30;
@@ -1117,7 +1117,7 @@ function renderGraph(box, quick) {
       (j.after || []).forEach(a => { if (st.nodes[a]) edge(st.nodes[a], n, "dep", a, j.id, T("gAfter")); });
       if (j.retry_of && st.nodes[j.retry_of]) edge(st.nodes[j.retry_of], n, "retry", j.retry_of, j.id, T("triedAgain"));
     });
-    if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap, jobs); } else applyView(st, wrap);
+    if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap, jobs); } else { applyView(st, wrap); ensureVisible(st, wrap); }
     st.ready = true;
   });
 }
@@ -1132,7 +1132,8 @@ function buildCanvas(secs, id, ses, st, tall) {
   world.appendChild(edges); cv.append(world, zoom, mini); wrap.append(head, cv); secs.appendChild(wrap);
   // pan: starts only after 3 px, so a plain click still opens a card; the click after a pan is swallowed
   let drag = null;
-  cv.addEventListener("pointerdown", e => { if (e.button || e.target.closest(".gzoom, .gmini")) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y, on: false }; });
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (!cv.clientWidth) return; if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap); } else ensureVisible(st, wrap); }).observe(cv);
+  cv.addEventListener("pointerdown", e => { if (!st.view) return; if (e.button || e.target.closest(".gzoom, .gmini")) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y, on: false }; });
   cv.addEventListener("pointermove", e => {
     if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.on && Math.hypot(dx, dy) > 3) { drag.on = true; try { cv.setPointerCapture(drag.id); } catch (x) {} cv.classList.add("grab"); }
@@ -1141,16 +1142,25 @@ function buildCanvas(secs, id, ses, st, tall) {
   const end = () => { if (drag && drag.on) { cv._panned = Date.now(); cv.classList.remove("grab"); } drag = null; };
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
   cv.addEventListener("click", e => { if (cv._panned && Date.now() - cv._panned < 250) { e.stopPropagation(); e.preventDefault(); } }, true);
-  cv.addEventListener("wheel", e => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(st, wrap, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+  cv.addEventListener("wheel", e => { e.preventDefault(); if (!st.view) return; const r = cv.getBoundingClientRect(); zoomAt(st, wrap, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
   return wrap;
 }
+function ensureVisible(st, wrap) { // if no card is on screen (after a resize, filter or bad pan), centre on the content
+  const cv = wrap.querySelector(".gcanvas"), v = st.view; if (!v || !cv.clientWidth) return;
+  const ns = Object.values(st.nodes).filter(n => n.isConnected && n.offsetWidth); if (!ns.length) return;
+  const x0 = Math.min(...ns.map(n => n.offsetLeft)), y0 = Math.min(...ns.map(n => n.offsetTop)), x1 = Math.max(...ns.map(n => n.offsetLeft + n.offsetWidth)), y1 = Math.max(...ns.map(n => n.offsetTop + n.offsetHeight));
+  const W = cv.clientWidth, H = cv.clientHeight, sx0 = v.x + x0 * v.k, sx1 = v.x + x1 * v.k, sy0 = v.y + y0 * v.k, sy1 = v.y + y1 * v.k;
+  if (sx1 < 40 || sx0 > W - 40 || sy1 < 40 || sy0 > H - 40) { v.x = W / 2 - (x0 + x1) / 2 * v.k; v.y = H / 2 - (y0 + y1) / 2 * v.k; applyView(st, wrap); }
+}
 function zoomAt(st, wrap, px, py, f) {
+  if (!st.view) return;
   const k0 = st.view.k, k = Math.min(2, Math.max(0.25, k0 * f));
   st.view.x = px - (px - st.view.x) * k / k0; st.view.y = py - (py - st.view.y) * k / k0; st.view.k = k; applyView(st, wrap);
 }
 function fitGraph(st, wrap, jobs) { // never smaller than 0.7: if it does not fit, show the newest / running part
   const cv = wrap.querySelector(".gcanvas"), world = wrap.querySelector(".gworld");
-  const W = cv.clientWidth || 800, H = cv.clientHeight || 400, ww = parseFloat(world.style.width) || 800, wh = parseFloat(world.style.height) || 400;
+  if (!cv.clientWidth || !cv.clientHeight) { st.fitAgain = true; return; } // hidden or not laid out yet: fit later
+  const W = cv.clientWidth, H = cv.clientHeight, ww = parseFloat(world.style.width) || 800, wh = parseFloat(world.style.height) || 400;
   let k = Math.min(1.1, (W - 40) / ww, (H - 40) / wh), x, y;
   if (k >= 0.7) { x = (W - ww * k) / 2; y = (H - wh * k) / 2; }
   else {
@@ -1164,6 +1174,7 @@ function fitGraph(st, wrap, jobs) { // never smaller than 0.7: if it does not fi
   st.view = { k, x, y }; applyView(st, wrap);
 }
 function applyView(st, wrap) {
+  if (!st.view || ![st.view.x, st.view.y, st.view.k].every(isFinite)) { st.view = null; return fitGraph(st, wrap); }
   const v = st.view, world = wrap.querySelector(".gworld"), cv = wrap.querySelector(".gcanvas"), mini = wrap.querySelector(".gmini");
   world.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.k})`;
   const zl = wrap.querySelector(".gzl"); if (zl) zl.textContent = Math.round(v.k * 100) + "%";
