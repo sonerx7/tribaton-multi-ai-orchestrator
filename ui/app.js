@@ -940,28 +940,39 @@ function journey(j) {
   row.appendChild(cards);
   return row;
 }
-// ---------- graph: one node canvas per chat (lead → jobs, after-links, retries), pannable and zoomable ----------
-const GR = {}; // per chat: view {x, y, k}, stable positions {id: {c, r}}, node elements
-const GW = 250, GP = 214, GC = 300, GX0 = 260, GY0 = 30; // node width, row pitch, column pitch, first column x, top
-function graphLayout(st, jobs) { // append-only: a job keeps its column and row once placed
-  let lastCol = -1, lastT = 0;
-  jobs.forEach(j => {
-    if (st.pos[j.id]) { lastCol = Math.max(lastCol, st.pos[j.id].c); lastT = tms(j.created || j.started) || lastT; return; }
-    const t = tms(j.created || j.started) || 0;
-    let c = lastCol < 0 ? 0 : (t - lastT < 60000 ? lastCol : lastCol + 1);
-    (j.after || []).forEach(a => { if (st.pos[a]) c = Math.max(c, st.pos[a].c + 1); });
-    if (j.retry_of && st.pos[j.retry_of]) c = Math.max(c, st.pos[j.retry_of].c + 1);
-    const used = Object.values(st.pos).filter(p => p.c === c).map(p => p.r);
-    let r = 0; while (used.includes(r)) r++;
-    st.pos[j.id] = { c, r }; lastCol = Math.max(lastCol, c); lastT = t;
-  });
+// ---------- graph: one canvas per chat; edges only mean real relations (lead hands out, "after", retry) ----------
+const GR = {};
+const GOPT = (() => { const d = { mode: "compact", st: "all", q: "", dir: "lr", hideOld: false }; let o = d; try { o = Object.assign(d, JSON.parse(localStorage.getItem("tb_graph") || "{}"), { q: "" }); } catch (e) {} const u = new URLSearchParams(location.search).get("graph"); if (u === "expanded" || u === "compact") o.mode = u; return o; })();
+const saveGopt = () => { try { localStorage.setItem("tb_graph", JSON.stringify(Object.assign({}, GOPT, { q: "" }))); } catch (e) {} };
+const GW = 250, GH = 196, GGAP = 70, GROW = 22;
+const GSTAT = { running: ["running"], failed: ["failed", "killed", "rejected"], done: ["done", "verified"] };
+function gFilter(jobs) {
+  const now = nowMs();
+  return jobs.filter(j => (GOPT.st === "all" || (GSTAT[GOPT.st] || []).includes(j.status) || (GOPT.st === "running" && j.status === "queued"))
+    && (!GOPT.q || j.name.toLowerCase().includes(GOPT.q.toLowerCase()))
+    && !(GOPT.hideOld && FINAL.includes(j.status) && now - (tms(j.ended) || now) > 3600000));
 }
-function graphNode(j) { // header, one slot per AI that held the job, helpers, verdict
-  const n = h("div", "gnode " + stCls(j.status) + (j.status === "running" ? " live" : ""));
+function gToolbar(box) {
+  const bar = h("div", "gbar");
+  const seg = (items, cur, set) => { const s = h("div", "seg"); items.forEach(([k, l]) => s.appendChild(btn(cur === k ? "on" : "", T(l), () => { set(k); saveGopt(); box.dataset.sig = ""; renderGraph(box); }))); return s; };
+  bar.append(seg([["compact", "gCompact"], ["expanded", "gExpanded"]], GOPT.mode, v => GOPT.mode = v),
+    seg([["all", "fAll"], ["running", "fRunning"], ["failed", "gFailed"], ["done", "fDone"]], GOPT.st, v => GOPT.st = v));
+  const q = h("input", "gsearch"); q.type = "search"; q.placeholder = T("search"); q.value = GOPT.q;
+  q.oninput = () => { GOPT.q = q.value; box.querySelectorAll(".gsec").forEach(s => s.dataset.fsig = ""); renderGraph(box, true); };
+  bar.append(q, btn("btn subtle", GOPT.dir === "lr" ? T("gDirLR") : T("gDirTB"), () => { GOPT.dir = GOPT.dir === "lr" ? "tb" : "lr"; saveGopt(); box.dataset.sig = ""; renderGraph(box); }, T("gDir")),
+    btn("btn subtle" + (GOPT.hideOld ? " on" : ""), T("gHideOld"), () => { GOPT.hideOld = !GOPT.hideOld; saveGopt(); box.dataset.sig = ""; renderGraph(box); }));
+  const leg = h("div", "glegend");
+  [["running", "st_running"], ["verified", "st_verified"], ["done", "toCheck"], ["failed", "st_failed"], ["rejected", "st_rejected"], ["queued", "st_queued"]].forEach(([k, l]) => leg.appendChild(h("span", "lg s-" + k, T(l))));
+  bar.appendChild(leg);
+  return bar;
+}
+function graphNode(j) { // compact card: header, one slot per AI, helpers, verdict
+  const n = h("div", "gnode s-" + j.status);
   n.style.setProperty("--c", wcol(j.worker));
   n.append(h("i", "pin in"), h("i", "pin out"));
-  n.appendChild(h("div", "gh", null, [h("b", "", j.name), h("span", "st " + stCls(j.status), stLabel(j.status))]));
-  n.appendChild(h("div", "gsz", tierTxt(j) + ((j.after || []).length ? " · " + T("afterX", (jobById(j.after[0]) || {}).name || j.after[0]) : "")));
+  const tick = j.status === "verified" ? "✓ " : j.status === "failed" || j.status === "killed" ? "✕ " : "";
+  n.appendChild(h("div", "gh", null, [h("b", "", j.name), h("span", "st " + stCls(j.status), tick + stLabel(j.status))]));
+  n.appendChild(h("div", "gsz", tierTxt(j)));
   const hp = hopsOf(j);
   hp.forEach((x, i) => {
     const last = i === hp.length - 1, act = last && j.status === "running", oc = ocKey(x.outcome);
@@ -978,84 +989,160 @@ function graphNode(j) { // header, one slot per AI that held the job, helpers, v
   n.onclick = () => openJob(j.id);
   return n;
 }
-function renderGraph(box) {
-  const ss = sessionsAll(), ids = S.session ? [S.session] : [...new Set(jobsOf().map(j => j.session || ""))];
-  const sig = JSON.stringify([LANG, S.session, ids]);
-  if (box.dataset.sig !== sig) { box.dataset.sig = sig; box.textContent = ""; }
-  if (!ids.length) { if (!box.firstChild) box.appendChild(h("div", "empty", null, [h("b", "", T("emptyFlow")), h("span", "", T("emptyFlowHow"))])); return; }
+function graphGroup(j) { // expanded: the job as a frame with start ● → one task per AI → end ◉ (lead verdict)
+  const g = h("div", "ggroup s-" + j.status), row = h("div", "gflow");
+  g.appendChild(h("div", "ggh", null, [h("b", "", j.name), h("span", "st " + stCls(j.status), stLabel(j.status)), h("span", "gsz", tierTxt(j))]));
+  row.appendChild(h("span", "bstart", null, [h("i"), h("small", "", T("lead"))]));
+  const hp = hopsOf(j);
+  hp.forEach((x, i) => {
+    const last = i === hp.length - 1, oc = ocKey(x.outcome), act = last && j.status === "running";
+    row.appendChild(h("span", "bflow", i ? (oc ? "" : "") : ""));
+    if (i) { const prevOc = ocKey(hp[i - 1].outcome); row.lastChild.textContent = T("hand_" + (prevOc === "noquota" ? "quota" : prevOc === "time" ? "time" : "other")); row.lastChild.classList.add("lab"); }
+    const a = tms(x.started) || (last ? tms(j.started) : null), z = tms(x.ended) || (last && j.ended ? tms(j.ended) : null);
+    const task = h("span", "btask" + (act ? " act" : "") + (!last ? " moved" : ""), null, [h("b", "", wname(x.worker)), h("small", "", [x.model || (last ? j.model : ""), last && j.effort ? T("effortW") + " " + j.effort : ""].filter(Boolean).join(" · ")), h("small", "go", (!last ? "✕ " + T("oc_" + oc) : act ? T("st_running") : FINAL.includes(j.status) ? (j.status === "failed" || j.status === "killed" ? "✕" : "✓") : "") + (a ? " · " + fmtT(((z || nowMs()) - a) / 1000) : ""))]);
+    task.style.setProperty("--c", wcol(x.worker));
+    if (last && (j.helpers || []).length) task.appendChild(h("small", "bhelp", T("helpersX", j.helpers.length)));
+    row.appendChild(task);
+  });
+  if (!hp.length) { row.appendChild(h("span", "bflow")); row.appendChild(h("span", "btask wait", null, [h("b", "", T("st_queued"))])); }
+  row.appendChild(h("span", "bflow"));
+  const verdict = j.status === "verified" ? T("accBy") : j.status === "rejected" ? T("rejBy") : j.status === "done" ? T("toCheck") : j.status === "running" ? "" : stLabel(j.status);
+  row.appendChild(h("span", "bend s-" + j.status, null, [h("i"), h("small", "", verdict || "…")]));
+  g.append(h("i", "pin in"), h("i", "pin out"), row);
+  g.onclick = () => openJob(j.id);
+  return g;
+}
+function gLayout(st, jobs, sizeOf) { // positions by start time; parallel starts stack; "after"/retry push right
+  const lr = GOPT.dir === "lr", pos = {};
+  let col = -1, lastT = -1e15, colEnd = {};
+  if (GOPT.mode === "expanded") { // one row per job, in start order
+    let y = 0; jobs.forEach(j => { const s = sizeOf(j); pos[j.id] = lr ? { x: 260, y } : { x: y, y: 160 }; y += (lr ? s.h : s.w) + 26; }); return pos;
+  }
+  jobs.forEach(j => {
+    const t = tms(j.created || j.started) || 0;
+    let c = t - lastT < 60000 ? col : col + 1;
+    (j.after || []).concat(j.retry_of ? [j.retry_of] : []).forEach(a => { if (pos[a]) c = Math.max(c, pos[a].c + 1); });
+    const r = colEnd[c] || 0; colEnd[c] = r + 1;
+    pos[j.id] = { c, r }; col = Math.max(col, c); lastT = t;
+  });
+  Object.values(pos).forEach(p => { if (lr) { p.x = 270 + p.c * (GW + GGAP); p.y = p.r * (GH + GROW); } else { p.x = p.r * (GW + 30); p.y = 150 + p.c * (GH + 50); } });
+  return pos;
+}
+function renderGraph(box, quick) {
+  if (!box.querySelector(".gbar")) { box.textContent = ""; box.appendChild(gToolbar(box)); box.appendChild(h("div", "gsecs")); }
+  const tsig = JSON.stringify([LANG, GOPT.mode, GOPT.st, GOPT.dir, GOPT.hideOld]);
+  if (box.dataset.sig !== tsig && !quick) { box.dataset.sig = tsig; const old = box.querySelector(".gbar"), nb = gToolbar(box); old.replaceWith(nb); box.querySelector(".gsecs").textContent = ""; Object.keys(GR).forEach(k => delete GR[k]); }
+  const secs = box.querySelector(".gsecs"), ss = sessionsAll();
+  const ids = S.session ? [S.session] : [...new Set(jobsOf().map(j => j.session || ""))];
+  secs.querySelectorAll(".gsec").forEach(s => { if (!ids.includes(s.dataset.id)) s.remove(); });
+  if (!ids.length) { if (!secs.firstChild) secs.appendChild(h("div", "empty", null, [h("b", "", T("emptyFlow")), h("span", "", T("emptyFlowHow"))])); return; }
   ids.forEach(id => {
-    let wrap = box.querySelector('.gsec[data-id="' + CSS.escape(id) + '"]');
-    const ses = ss.find(x => x.id === id), jobs = jobsOf().filter(j => (j.session || "") === id).sort((a, b) => String(a.created || a.started).localeCompare(String(b.created || b.started)));
-    const st = GR[id] || (GR[id] = { pos: {}, nodes: {}, view: null });
-    graphLayout(st, jobs);
-    if (!wrap) {
-      wrap = h("div", "gsec"); wrap.dataset.id = id;
-      const head = h("div", "jvh", null, [h("i", "sdot"), h("b", "", ses ? sessTitle(ses) : T("tlOther")), h("span", "", T("jobsN", jobs.length)), h("span", "sp"), btn("btn subtle", T("zfit"), () => { st.view = null; fitGraph(st, wrap); })]);
-      head.querySelector(".sdot").style.background = ses ? wcol(ses.lead) : "var(--mute)";
-      const cv = h("div", "gcanvas" + (ids.length === 1 ? " tall" : "")), world = h("div", "gworld"), edges = sv("svg", { class: "gedges" }), mini = h("div", "gmini");
-      world.appendChild(edges); cv.append(world, mini); wrap.append(head, cv); box.appendChild(wrap);
-      // pan by dragging the background, zoom with the wheel around the pointer
-      let drag = null;
-      cv.addEventListener("pointerdown", e => { if (e.button || e.target.closest(".gnode, .gmini")) return; drag = { x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y, moved: false }; cv.setPointerCapture(e.pointerId); cv.classList.add("grab"); });
-      cv.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true; if (drag.moved) { st.view.x = drag.vx + dx; st.view.y = drag.vy + dy; applyView(st, wrap); } });
-      cv.addEventListener("pointerup", () => { drag = null; cv.classList.remove("grab"); });
-      cv.addEventListener("wheel", e => { e.preventDefault(); const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, k0 = st.view.k, k = Math.min(1.6, Math.max(0.3, k0 * Math.exp(-e.deltaY * 0.0015)));
-        st.view.x = px - (px - st.view.x) * k / k0; st.view.y = py - (py - st.view.y) * k / k0; st.view.k = k; applyView(st, wrap); }, { passive: false });
-    }
-    wrap.querySelector(".jvh span:not(.sp)").textContent = T("jobsN", jobs.length);
-    const world = wrap.querySelector(".gworld"), edges = world.querySelector(".gedges");
+    const ses = ss.find(x => x.id === id), all = jobsOf().filter(j => (j.session || "") === id).sort((a, b) => String(a.created || a.started).localeCompare(String(b.created || b.started)));
+    const jobs = gFilter(all), st = GR[id] || (GR[id] = { nodes: {}, view: null });
+    let wrap = secs.querySelector('.gsec[data-id="' + CSS.escape(id) + '"]');
+    if (!wrap) wrap = buildCanvas(secs, id, ses, st, ids.length === 1);
+    wrap.querySelector(".gcount").textContent = T("jobsN", jobs.length) + (jobs.length < all.length ? " / " + all.length : "");
+    const world = wrap.querySelector(".gworld"), edges = world.querySelector(".gedges"), lr = GOPT.dir === "lr";
+    world.classList.toggle("tb", !lr);
     // lead start node
     if (!st.nodes.__lead) {
       const ln = (ses && ses.lead) || (S.state.lead && S.state.lead.name) || "";
       const L = h("div", "gnode glead", null, [h("i", "pin out"), h("div", "gh", null, [avatar(ln), h("b", "", T("lead") + " · " + wname(ln))]), h("div", "gsz", ses && ses.task ? cut(ses.task, 90) : T("leadSub"))]);
-      L.style.setProperty("--c", wcol(ln)); L.style.left = "20px"; world.appendChild(L); st.nodes.__lead = L;
+      L.style.setProperty("--c", wcol(ln)); world.appendChild(L); st.nodes.__lead = L;
     }
-    const lead = st.nodes.__lead; lead.classList.toggle("live", !!(ses && isBusy(ses)));
-    // job nodes: kept by id, refreshed only when their facts change, new ones animate in
+    const lead = st.nodes.__lead; lead.classList.toggle("s-running", !!(ses && isBusy(ses)));
+    // job nodes kept by id; refreshed only when their facts change
+    const keep = {};
     jobs.forEach(j => {
-      const p = st.pos[j.id], k = JSON.stringify([LANG, j.status, j.worker, j.hops, (j.helpers || []).map(x => [x.done, x.text]), j.effort, j.model, j.verify_note]);
+      keep[j.id] = 1;
+      const k = JSON.stringify([LANG, GOPT.mode, j.status, j.worker, j.hops, (j.helpers || []).map(x => [x.done, x.text]), j.effort, j.model, j.verify_note]);
       let n = st.nodes[j.id];
-      if (!n || n._k !== k) { const nn = graphNode(j); nn._k = k; nn.dataset.id = j.id; if (n) { nn.classList.add("upd"); n.replaceWith(nn); } else { if (st.ready) nn.classList.add("gin"); world.appendChild(nn); } n = st.nodes[j.id] = nn;
+      if (!n || n._k !== k) {
+        const nn = GOPT.mode === "expanded" ? graphGroup(j) : graphNode(j); nn._k = k; nn.dataset.id = j.id;
+        if (n) n.replaceWith(nn); else { if (st.ready) nn.classList.add("gin"); world.appendChild(nn); }
+        n = st.nodes[j.id] = nn;
         nn.addEventListener("mouseenter", () => { wrap.classList.add("hov"); edges.querySelectorAll('[data-a="' + j.id + '"],[data-b="' + j.id + '"]').forEach(e => e.classList.add("on")); });
-        nn.addEventListener("mouseleave", () => { wrap.classList.remove("hov"); edges.querySelectorAll(".on").forEach(e => e.classList.remove("on")); }); }
-      n.style.left = GX0 + p.c * GC + "px"; n.style.top = GY0 + p.r * GP + "px";
+        nn.addEventListener("mouseleave", () => { wrap.classList.remove("hov"); edges.querySelectorAll(".on").forEach(e => e.classList.remove("on")); });
+      }
       n.classList.toggle("sel", S.selected === j.id);
     });
-    const maxR = Math.max(0, ...jobs.map(j => st.pos[j.id].r)), maxC = Math.max(0, ...jobs.map(j => st.pos[j.id].c));
-    lead.style.top = GY0 + (maxR * GP) / 2 + "px";
-    const Wd = GX0 + (maxC + 1) * GC, Ht = GY0 + (maxR + 1) * GP;
+    Object.keys(st.nodes).forEach(id2 => { if (id2 !== "__lead" && !keep[id2]) { st.nodes[id2].remove(); delete st.nodes[id2]; } });
+    const pos = gLayout(st, jobs, j => ({ w: st.nodes[j.id].offsetWidth || GW, h: st.nodes[j.id].offsetHeight || GH }));
+    let maxX = 0, maxY = 0;
+    jobs.forEach(j => { const n = st.nodes[j.id], p = pos[j.id]; n.style.left = p.x + "px"; n.style.top = p.y + "px"; maxX = Math.max(maxX, p.x + n.offsetWidth); maxY = Math.max(maxY, p.y + n.offsetHeight); });
+    if (lr) { lead.style.left = "10px"; lead.style.top = Math.max(0, maxY / 2 - 40) + "px"; } else { lead.style.left = Math.max(0, maxX / 2 - 100) + "px"; lead.style.top = "0px"; }
+    maxX = Math.max(maxX, lead.offsetLeft + lead.offsetWidth); maxY = Math.max(maxY, lead.offsetTop + lead.offsetHeight);
+    const Wd = maxX + 40, Ht = maxY + 30;
     world.style.width = Wd + "px"; world.style.height = Ht + "px";
     edges.setAttribute("width", Wd); edges.setAttribute("height", Ht); edges.textContent = "";
-    const pinOut = el => ({ x: el.offsetLeft + el.offsetWidth, y: el.offsetTop + 24 }), pinIn = el => ({ x: el.offsetLeft, y: el.offsetTop + 24 });
-    const edge = (a, b, cls, ia, ib) => { const p = pinOut(a), q = pinIn(b), dx = Math.max(40, (q.x - p.x) / 2);
-      const e = sv("path", { d: `M${p.x} ${p.y}C${p.x + dx} ${p.y},${q.x - dx} ${q.y},${q.x} ${q.y}`, class: "gedge " + cls }); e.dataset.a = ia; e.dataset.b = ib; edges.appendChild(e); };
+    const out = el => lr ? { x: el.offsetLeft + el.offsetWidth, y: el.offsetTop + 24 } : { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight };
+    const inn = el => lr ? { x: el.offsetLeft, y: el.offsetTop + 24 } : { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop };
+    const edge = (a, b, cls, ia, ib, label) => {
+      const p = out(a), q = inn(b), d = lr ? Math.max(40, (q.x - p.x) / 2) : Math.max(30, (q.y - p.y) / 2);
+      const path = lr ? `M${p.x} ${p.y}C${p.x + d} ${p.y},${q.x - d} ${q.y},${q.x} ${q.y}` : `M${p.x} ${p.y}C${p.x} ${p.y + d},${q.x} ${q.y - d},${q.x} ${q.y}`;
+      const e = sv("path", { d: path, class: "gedge " + cls, "marker-end": "url(#gm-" + (cls.includes("bad") ? "bad" : "n") + ")" }); e.dataset.a = ia; e.dataset.b = ib; edges.appendChild(e);
+      if (label) { const t = sv("text", { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 6, class: "glab " + cls, "text-anchor": "middle" }); t.textContent = label; t.dataset.a = ia; t.dataset.b = ib; edges.appendChild(t); }
+    };
+    const defs = sv("defs"); defs.innerHTML = '<marker id="gm-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9z" fill="#8e8e93"/></marker><marker id="gm-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9z" fill="#ff6961"/></marker>'; edges.appendChild(defs);
     jobs.forEach(j => {
-      const n = st.nodes[j.id], running = j.status === "running";
-      const deps = (j.after || []).filter(a => st.nodes[a]);
-      if (deps.length) deps.forEach(a => edge(st.nodes[a], n, "dep" + (running ? " flow" : ""), a, j.id));
-      else { const c = st.pos[j.id].c, prev = c > 0 ? jobs.filter(x => st.pos[x.id].c === c - 1).pop() : null; // the spine: previous column, else the lead
-        edge(prev ? st.nodes[prev.id] : lead, n, "spine" + (running ? " flow" : ""), prev ? prev.id : "__lead", j.id); }
-      if (j.retry_of && st.nodes[j.retry_of]) edge(st.nodes[j.retry_of], n, "retry", j.retry_of, j.id);
+      const n = st.nodes[j.id], bad = ["failed", "killed"].includes(j.status), stc = (j.status === "running" ? " flow" : "") + (bad ? " bad" : "");
+      edge(lead, n, "hand" + stc, "__lead", j.id);
+      (j.after || []).forEach(a => { if (st.nodes[a]) edge(st.nodes[a], n, "dep", a, j.id, T("gAfter")); });
+      if (j.retry_of && st.nodes[j.retry_of]) edge(st.nodes[j.retry_of], n, "retry", j.retry_of, j.id, T("retryLbl2"));
     });
-    if (!st.view) fitGraph(st, wrap); else applyView(st, wrap);
+    if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap, jobs); } else applyView(st, wrap);
     st.ready = true;
   });
 }
-function fitGraph(st, wrap) {
+function buildCanvas(secs, id, ses, st, tall) {
+  const wrap = h("div", "gsec"); wrap.dataset.id = id;
+  const cv = h("div", "gcanvas" + (tall ? " tall" : "")), world = h("div", "gworld"), edges = sv("svg", { class: "gedges" }), mini = h("div", "gmini");
+  const zoomBy = f => { const r = cv.getBoundingClientRect(); zoomAt(st, wrap, r.width / 2, r.height / 2, f); };
+  const zl = h("span", "gzl");
+  const zoom = h("div", "gzoom", null, [btn("pbtn", "−", () => zoomBy(1 / 1.2), T("zoomOut")), zl, btn("pbtn", "+", () => zoomBy(1.2), T("zoomIn")), btn("pbtn", T("zfit"), () => { st.view = null; fitGraph(st, wrap); })]);
+  const head = h("div", "jvh", null, [h("i", "sdot"), h("b", "", ses ? sessTitle(ses) : T("tlOther")), h("span", "gcount")]);
+  head.querySelector(".sdot").style.background = ses ? wcol(ses.lead) : "var(--mute)";
+  world.appendChild(edges); cv.append(world, zoom, mini); wrap.append(head, cv); secs.appendChild(wrap);
+  // pan: starts only after 3 px, so a plain click still opens a card; the click after a pan is swallowed
+  let drag = null;
+  cv.addEventListener("pointerdown", e => { if (e.button || e.target.closest(".gzoom, .gmini")) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y, on: false }; });
+  cv.addEventListener("pointermove", e => {
+    if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.on && Math.hypot(dx, dy) > 3) { drag.on = true; try { cv.setPointerCapture(drag.id); } catch (x) {} cv.classList.add("grab"); }
+    if (drag.on) { st.view.x = drag.vx + dx; st.view.y = drag.vy + dy; applyView(st, wrap); }
+  });
+  const end = () => { if (drag && drag.on) { cv._panned = Date.now(); cv.classList.remove("grab"); } drag = null; };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+  cv.addEventListener("click", e => { if (cv._panned && Date.now() - cv._panned < 250) { e.stopPropagation(); e.preventDefault(); } }, true);
+  cv.addEventListener("wheel", e => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(st, wrap, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+  return wrap;
+}
+function zoomAt(st, wrap, px, py, f) {
+  const k0 = st.view.k, k = Math.min(2, Math.max(0.25, k0 * f));
+  st.view.x = px - (px - st.view.x) * k / k0; st.view.y = py - (py - st.view.y) * k / k0; st.view.k = k; applyView(st, wrap);
+}
+function fitGraph(st, wrap, jobs) { // never smaller than 0.7: if it does not fit, show the newest / running part
   const cv = wrap.querySelector(".gcanvas"), world = wrap.querySelector(".gworld");
   const W = cv.clientWidth || 800, H = cv.clientHeight || 400, ww = parseFloat(world.style.width) || 800, wh = parseFloat(world.style.height) || 400;
-  let k = Math.max(0.3, Math.min(1.1, (W - 40) / ww, (H - 30) / wh)), x = Math.max(20, (W - ww * k) / 2);
-  if (k < 0.55) { k = Math.min(0.7, (H - 30) / wh); x = Math.min(20, W - 20 - ww * k); } // long chains stay readable: show the newest end
-  st.view = { k, x, y: Math.max(14, (H - wh * k) / 2) };
-  applyView(st, wrap);
+  let k = Math.min(1.1, (W - 40) / ww, (H - 40) / wh), x, y;
+  if (k >= 0.7) { x = (W - ww * k) / 2; y = (H - wh * k) / 2; }
+  else {
+    k = 0.7;
+    const live = Object.values(st.nodes).filter(n => n.classList.contains("s-running") && !n.classList.contains("glead"));
+    const pick = live.length ? live : Object.values(st.nodes).filter(n => !n.classList.contains("glead")).sort((a, b) => (b.offsetLeft + b.offsetTop) - (a.offsetLeft + a.offsetTop)).slice(0, 1);
+    const fx = pick.length ? Math.max(...pick.map(n => n.offsetLeft + n.offsetWidth)) : ww, fy = pick.length ? Math.min(...pick.map(n => n.offsetTop)) : 0;
+    x = ww * k < W ? (W - ww * k) / 2 : Math.max(W - 30 - ww * k, Math.min(30, W - 30 - fx * k));
+    y = wh * k < H ? (H - wh * k) / 2 : Math.max(H - 30 - wh * k, Math.min(30, H / 2 - (fy + 100) * k)); // never leave empty space past the content
+  }
+  st.view = { k, x, y }; applyView(st, wrap);
 }
 function applyView(st, wrap) {
   const v = st.view, world = wrap.querySelector(".gworld"), cv = wrap.querySelector(".gcanvas"), mini = wrap.querySelector(".gmini");
   world.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.k})`;
-  // minimap: nodes as small blocks, the visible area as a frame; click to centre there
-  const ww = parseFloat(world.style.width) || 1, wh = parseFloat(world.style.height) || 1, s = Math.min(160 / ww, 90 / wh);
-  const m = sv("svg", { width: ww * s, height: wh * s });
-  Object.keys(st.nodes).forEach(id => { const n = st.nodes[id]; if (!n.isConnected) return; const r = sv("rect", { x: n.offsetLeft * s, y: n.offsetTop * s, width: n.offsetWidth * s, height: Math.max(3, n.offsetHeight * s), rx: 2, class: "mn" }); r.style.fill = n.style.getPropertyValue("--c") || "var(--mute)"; m.appendChild(r); });
+  const zl = wrap.querySelector(".gzl"); if (zl) zl.textContent = Math.round(v.k * 100) + "%";
+  const ww = parseFloat(world.style.width) || 1, wh = parseFloat(world.style.height) || 1, s = Math.min(170 / ww, 96 / wh);
+  const m = sv("svg", { width: Math.max(40, ww * s), height: Math.max(24, wh * s) });
+  Object.keys(st.nodes).forEach(id => { const n = st.nodes[id]; if (!n.isConnected) return; const r = sv("rect", { x: n.offsetLeft * s, y: n.offsetTop * s, width: Math.max(3, n.offsetWidth * s), height: Math.max(3, n.offsetHeight * s), rx: 2, class: "mn" }); r.style.fill = n.style.getPropertyValue("--c") || "var(--mute)"; m.appendChild(r); });
   m.appendChild(sv("rect", { x: -v.x / v.k * s, y: -v.y / v.k * s, width: cv.clientWidth / v.k * s, height: cv.clientHeight / v.k * s, class: "mv" }));
   m.onclick = e => { const r = m.getBoundingClientRect(); v.x = cv.clientWidth / 2 - (e.clientX - r.left) / s * v.k; v.y = cv.clientHeight / 2 - (e.clientY - r.top) / s * v.k; applyView(st, wrap); };
   mini.textContent = ""; mini.appendChild(m);

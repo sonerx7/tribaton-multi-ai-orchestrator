@@ -662,3 +662,57 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .gmini svg{display:block;cursor:pointer}
 .gmini .mv{fill:color-mix(in srgb,var(--run) 10%,transparent);stroke:var(--run);stroke-width:1}
 .gmini .mn{opacity:.7}
+/* graph v2: no text selection while panning, statuses, toolbar, expanded process view */
+.gcanvas,.gcanvas *{user-select:none;-webkit-user-select:none}
+.gbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.gbar .seg button{padding:4px 10px;font-size:12.5px}
+.gsearch{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:5px 10px;font-size:13px;width:160px}
+.gbar .btn.on{color:var(--run);border-color:color-mix(in srgb,var(--run) 40%,var(--line))}
+.glegend{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.lg{font-size:11.5px;color:var(--mute);border:1px solid var(--line);border-radius:99px;padding:2px 9px;display:inline-flex;align-items:center;gap:6px}
+.lg::before{content:"";width:8px;height:8px;border-radius:3px;background:var(--faint)}
+.lg.s-running::before{background:var(--run)}.lg.s-verified::before{background:var(--ok)}.lg.s-done::before{background:var(--chk)}
+.lg.s-failed::before{background:var(--bad)}.lg.s-rejected::before{background:var(--chk);border-radius:50%}.lg.s-queued::before{background:none;border:1.5px dashed var(--faint)}
+.gzoom{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:4px;background:color-mix(in srgb,var(--panel) 85%,transparent);border:1px solid var(--line);border-radius:10px;padding:4px;backdrop-filter:blur(8px);z-index:2}
+.gzl{font-size:12px;min-width:42px;text-align:center;font-variant-numeric:tabular-nums;color:var(--mute)}
+.gnode.s-running{border-color:color-mix(in srgb,var(--run) 60%,var(--line));animation:gpulse 2.2s var(--ease) infinite}
+@keyframes gpulse{50%{box-shadow:0 0 0 1px color-mix(in srgb,var(--run) 40%,transparent),0 0 22px -6px var(--run)}}
+.gnode.s-verified{border-color:color-mix(in srgb,var(--ok) 35%,var(--line))}
+.gnode.s-done{border-color:color-mix(in srgb,var(--chk) 45%,var(--line))}
+.gnode.s-failed,.gnode.s-killed{background:color-mix(in srgb,var(--bad) 9%,var(--panel2));border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+.gnode.s-rejected{background:color-mix(in srgb,var(--chk) 8%,var(--panel2));border-color:color-mix(in srgb,var(--chk) 50%,var(--line))}
+.gnode.s-queued{border-style:dashed;background:transparent;box-shadow:none}
+.gedge.hand{stroke:color-mix(in srgb,var(--faint) 80%,transparent);stroke-width:1.5}
+.gedge.hand.flow{stroke:var(--run);stroke-dasharray:6 6;animation:flow 1s linear infinite}
+.gedge.bad{stroke:color-mix(in srgb,var(--bad) 70%,transparent)}
+.gedge.dep{stroke:var(--mute);stroke-width:2}
+.gedge.retry{stroke:var(--chk);stroke-dasharray:6 5;stroke-width:2}
+.glab{font-size:11px;font-weight:600;fill:var(--mute);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.glab.retry{fill:var(--chk)}
+.gworld.tb .gnode .pin.in{left:50%;top:-6px;margin-left:-5px}.gworld.tb .gnode .pin.out{right:auto;left:50%;top:auto;bottom:-6px;margin-left:-5px}
+.ggroup{position:absolute;background:var(--panel2);border:1px solid color-mix(in srgb,var(--c,var(--line)) 30%,var(--line));border-radius:16px;padding:10px 14px 12px;cursor:pointer;box-shadow:var(--shadow);white-space:nowrap}
+.ggroup.s-running{border-color:color-mix(in srgb,var(--run) 55%,var(--line));animation:gpulse 2.2s var(--ease) infinite}
+.ggroup.s-failed,.ggroup.s-killed{background:color-mix(in srgb,var(--bad) 8%,var(--panel2))}
+.ggroup.s-queued{border-style:dashed}
+.ggroup .pin{position:absolute;top:19px;width:10px;height:10px;border-radius:50%;background:var(--panel);border:2px solid var(--faint)}
+.ggroup .pin.in{left:-6px}.ggroup .pin.out{right:-6px}
+.ggh{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.ggh b{font-size:14px;font-weight:600}
+.gflow{display:flex;align-items:center;gap:0}
+.bstart,.bend{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:54px}
+.bstart i{width:18px;height:18px;border-radius:50%;border:2px solid var(--claude)}
+.bend i{width:20px;height:20px;border-radius:50%;border:4px solid var(--faint)}
+.bend.s-verified i{border-color:var(--ok)}.bend.s-rejected i,.bend.s-done i{border-color:var(--chk)}.bend.s-failed i,.bend.s-killed i{border-color:var(--bad)}
+.bend.s-running i{border-style:dashed;border-width:2px;border-color:var(--run);animation:spin 3s linear infinite}
+.bstart small,.bend small{font-size:10.5px;color:var(--mute);max-width:90px;overflow:hidden;text-overflow:ellipsis}
+.bflow{position:relative;min-width:34px;height:2px;background:var(--faint);margin:0 4px;align-self:center}
+.bflow::after{content:"";position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left-color:var(--faint)}
+.bflow.lab{min-width:120px;height:auto;background:none;font-size:10.5px;color:var(--chk);text-align:center;padding-bottom:12px;border-bottom:2px dashed var(--chk);white-space:normal;line-height:1.2}
+.bflow.lab::after{top:auto;bottom:-6px;border-left-color:var(--chk)}
+.btask{display:flex;flex-direction:column;gap:1px;border:1px solid color-mix(in srgb,var(--c,var(--line)) 45%,var(--line));background:color-mix(in srgb,var(--c,var(--faint)) 10%,var(--panel));border-radius:10px;padding:6px 10px;min-width:130px}
+.btask b{font-size:12.5px}
+.btask small{font-size:11px;color:var(--mute)}
+.btask.act{animation:breathe 2.2s var(--ease) infinite;border-color:var(--c)}
+.btask.moved .go{color:var(--chk)}
+.btask.wait{border-style:dashed;background:none}
+.bhelp{color:var(--run)!important}

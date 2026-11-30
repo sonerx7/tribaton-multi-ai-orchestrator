@@ -14,11 +14,11 @@ CARDS = {
            ((361, 452, 1300, 483), "Scrub back through the whole chat")]),
   "feature-tree": dict(
     kick="Journeys", title="The whole flow<br>as one graph",
-    text="Each job is a node: who took it, who ran out, who finished it, and its helpers.",
-    shot="timeline.png", crop=(300, 280, 1320, 530), scale=0.86, win=(620, 190), bar="tribaton · Journeys",
-    marks=[((316, 371, 458, 418), "The lead starts every job"),
-           ((914, 294, 1093, 381), "Gemini ran out, Claude took over"),
-           ((1129, 294, 1308, 414), "Helpers, each with its model")]),
+    text="The lead hands out every job. Each card shows who took it, who ran out, who finished it.",
+    shot="timeline.png", crop=(285, 360, 1340, 610), scale=0.84, win=(620, 200), bar="tribaton · Journeys",
+    marks=[((297, 460, 705, 512), "The lead hands out every job"),
+           ((927, 378, 1101, 462), "Out of quota → handed over"),
+           ((1152, 378, 1326, 495), "Helpers, each with its model")]),
   "feature-sessions": dict(
     kick="Chats", title="Every chat<br>in one window",
     text="Each chat that uses Tribaton gets a row. Pick one to focus, or watch them all.",
