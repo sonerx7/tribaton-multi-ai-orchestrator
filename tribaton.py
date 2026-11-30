@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.4.0"
+VERSION = "2.4.2"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -1785,6 +1785,12 @@ def auto_prune() -> None:
                 prune(days=days)
             except Exception:
                 pass
+        for tmp in HOME.glob("*.tmp"):  # half-written state files left by a crash or a failed save
+            try:
+                if time.time() - tmp.stat().st_mtime > 3600:
+                    tmp.unlink()
+            except OSError:
+                pass
         time.sleep(24 * 3600)
 
 
@@ -1917,8 +1923,8 @@ def cmd_ui(a) -> int:
         return 0
     br = None if a.browser else app_browser()
     if br:
-        subprocess.Popen([br, f"--app={url}", f"--window-size={a.size.replace('x', ',')}",
-                          f"--user-data-dir={HOME / 'ui-profile'}"], stdout=subprocess.DEVNULL,
+        # the browser's own profile: no separate profile folder (that one grew past 1 GB of browser cache)
+        subprocess.Popen([br, f"--app={url}", f"--window-size={a.size.replace('x', ',')}"], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
     else:
         webbrowser.open(url)
