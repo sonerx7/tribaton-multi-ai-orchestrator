@@ -953,6 +953,10 @@ const GOPT = (() => { const d = { mode: "compact", st: "all", q: "", dir: "lr", 
 const saveGopt = () => { try { localStorage.setItem("tb_graph", JSON.stringify(Object.assign({}, GOPT, { q: "" }))); } catch (e) {} };
 const GW = 250, GH = 196, GGAP = 70, GROW = 22;
 const GSTAT = { running: ["running"], failed: ["failed", "killed", "rejected"], done: ["done", "verified"] };
+const GPOS = (() => { try { return JSON.parse(localStorage.getItem("tb_gpos") || "{}") || {}; } catch (e) { return {}; } })();
+const gKey = id => (id || "-") + "|" + GOPT.mode + "|" + GOPT.dir;
+const gMoved = id => GPOS[gKey(id)] || {};
+const saveGpos = () => { try { localStorage.setItem("tb_gpos", JSON.stringify(GPOS)); } catch (e) {} };
 function gFilter(jobs) {
   const now = nowMs();
   return jobs.filter(j => (GOPT.st === "all" || (GSTAT[GOPT.st] || []).includes(j.status) || (GOPT.st === "running" && j.status === "queued"))
@@ -967,7 +971,8 @@ function gToolbar(box) {
   const q = h("input", "gsearch"); q.type = "search"; q.placeholder = T("search"); q.value = GOPT.q;
   q.oninput = () => { GOPT.q = q.value; box.querySelectorAll(".gsec").forEach(s => s.dataset.fsig = ""); renderGraph(box, true); };
   bar.append(q, btn("btn subtle", GOPT.dir === "lr" ? T("gDirLR") : T("gDirTB"), () => { GOPT.dir = GOPT.dir === "lr" ? "tb" : "lr"; saveGopt(); box.dataset.sig = ""; renderGraph(box); }, T("gDir")),
-    btn("btn subtle" + (GOPT.hideOld ? " on" : ""), T("gHideOld"), () => { GOPT.hideOld = !GOPT.hideOld; saveGopt(); box.dataset.sig = ""; renderGraph(box); }));
+    btn("btn subtle" + (GOPT.hideOld ? " on" : ""), T("gHideOld"), () => { GOPT.hideOld = !GOPT.hideOld; saveGopt(); box.dataset.sig = ""; renderGraph(box); }),
+    btn("btn subtle", T("gReset"), () => { Object.keys(GPOS).forEach(k => delete GPOS[k]); saveGpos(); box.dataset.sig = ""; renderGraph(box); }, T("gResetD")));
   const leg = h("div", "glegend");
   [["running", "st_running"], ["verified", "st_verified"], ["done", "toCheck"], ["failed", "st_failed"], ["rejected", "st_rejected"], ["queued", "st_queued"]].forEach(([k, l]) => leg.appendChild(h("span", "lg s-" + k, T(l))));
   bar.appendChild(leg);
@@ -1096,8 +1101,16 @@ function renderGraph(box, quick) {
     Object.keys(st.nodes).forEach(id2 => { if (id2 !== "__lead" && !keep[id2]) { st.nodes[id2].remove(); delete st.nodes[id2]; } });
     const pos = gLayout(st, jobs, j => ({ w: st.nodes[j.id].offsetWidth || GW, h: st.nodes[j.id].offsetHeight || GH }));
     let maxX = 0, maxY = 0;
-    jobs.forEach(j => { const n = st.nodes[j.id], p = pos[j.id]; if (!isFinite(p.x)) p.x = 0; if (!isFinite(p.y)) p.y = 0; n.style.left = p.x + "px"; n.style.top = p.y + "px"; maxX = Math.max(maxX, p.x + n.offsetWidth); maxY = Math.max(maxY, p.y + n.offsetHeight); });
-    if (lr) { lead.style.left = "10px"; lead.style.top = Math.max(0, maxY / 2 - 40) + "px"; } else { lead.style.left = Math.max(0, maxX / 2 - 100) + "px"; lead.style.top = "0px"; }
+    const mv = gMoved(id), taken = Object.keys(mv).filter(k => st.nodes[k]).map(k => ({ x: mv[k].x, y: mv[k].y, w: st.nodes[k].offsetWidth || GW, h: st.nodes[k].offsetHeight || GH }));
+    const hit = (x, y, w, hh) => taken.some(r => x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + hh > r.y);
+    jobs.forEach(j => { const n = st.nodes[j.id], p = pos[j.id]; if (!isFinite(p.x)) p.x = 0; if (!isFinite(p.y)) p.y = 0;
+      if (mv[j.id]) { p.x = mv[j.id].x; p.y = mv[j.id].y; } else { let g = 0; while (hit(p.x, p.y, n.offsetWidth || GW, n.offsetHeight || GH) && g++ < 40) p.y += GH + GROW; } // never under a moved card
+      n.style.left = p.x + "px"; n.style.top = p.y + "px"; });
+    if (mv.__lead) { lead.style.left = mv.__lead.x + "px"; lead.style.top = mv.__lead.y + "px"; }
+    else { jobs.forEach(j => { const n = st.nodes[j.id]; maxX = Math.max(maxX, n.offsetLeft + n.offsetWidth); maxY = Math.max(maxY, n.offsetTop + n.offsetHeight); });
+      if (lr) { lead.style.left = "10px"; lead.style.top = Math.max(0, maxY / 2 - 40) + "px"; } else { lead.style.left = Math.max(0, maxX / 2 - 100) + "px"; lead.style.top = "0px"; } }
+    st.redraw = () => {
+    maxX = 0; maxY = 0; jobs.forEach(j => { const n = st.nodes[j.id]; maxX = Math.max(maxX, n.offsetLeft + n.offsetWidth); maxY = Math.max(maxY, n.offsetTop + n.offsetHeight); });
     maxX = Math.max(maxX, lead.offsetLeft + lead.offsetWidth); maxY = Math.max(maxY, lead.offsetTop + lead.offsetHeight);
     const Wd = maxX + 40, Ht = maxY + 30;
     world.style.width = Wd + "px"; world.style.height = Ht + "px";
@@ -1117,6 +1130,8 @@ function renderGraph(box, quick) {
       (j.after || []).forEach(a => { if (st.nodes[a]) edge(st.nodes[a], n, "dep", a, j.id, T("gAfter")); });
       if (j.retry_of && st.nodes[j.retry_of]) edge(st.nodes[j.retry_of], n, "retry", j.retry_of, j.id, T("triedAgain"));
     });
+    };
+    st.redraw();
     if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap, jobs); } else { applyView(st, wrap); ensureVisible(st, wrap); }
     st.ready = true;
   });
@@ -1133,20 +1148,28 @@ function buildCanvas(secs, id, ses, st, tall) {
   // pan: starts only after 3 px, so a plain click still opens a card; the click after a pan is swallowed
   let drag = null;
   if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (!cv.clientWidth) return; if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap); } else ensureVisible(st, wrap); }).observe(cv);
-  cv.addEventListener("pointerdown", e => { if (!st.view) return; if (e.button || e.target.closest(".gzoom, .gmini")) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y, on: false }; });
+  cv.addEventListener("pointerdown", e => { if (!st.view) return; if (e.button || e.target.closest(".gzoom, .gmini, .lnk2")) return;
+    const node = e.target.closest(".gnode, .ggroup"), nid = node ? (node.classList.contains("glead") ? "__lead" : node.dataset.id) : null;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y, on: false, node: nid ? node : null, nid, nx: node ? node.offsetLeft : 0, ny: node ? node.offsetTop : 0 }; });
   cv.addEventListener("pointermove", e => {
     if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!drag.on && Math.hypot(dx, dy) > 3) { drag.on = true; try { cv.setPointerCapture(drag.id); } catch (x) {} cv.classList.add("grab"); }
-    if (drag.on) { st.view.x = drag.vx + dx; st.view.y = drag.vy + dy; applyView(st, wrap); }
+    if (!drag.on && Math.hypot(dx, dy) > 3) { drag.on = true; st.dragging = true; try { cv.setPointerCapture(drag.id); } catch (x) {} cv.classList.add(drag.node ? "moving" : "grab"); if (drag.node) drag.node.classList.add("dragging"); }
+    if (!drag.on) return;
+    if (drag.node) { // move the card; snap to 8 px unless Alt is held; edges follow
+      let x = drag.nx + dx / st.view.k, y = drag.ny + dy / st.view.k; if (!e.altKey) { x = Math.round(x / 8) * 8; y = Math.round(y / 8) * 8; }
+      drag.node.style.left = x + "px"; drag.node.style.top = y + "px"; drag.mx = x; drag.my = y; if (st.redraw) st.redraw();
+    } else { st.view.x = drag.vx + dx; st.view.y = drag.vy + dy; applyView(st, wrap); }
   });
-  const end = () => { if (drag && drag.on) { cv._panned = Date.now(); cv.classList.remove("grab"); } drag = null; };
+  const end = () => { if (drag && drag.on) { cv._panned = Date.now(); cv.classList.remove("grab", "moving");
+      if (drag.node) { drag.node.classList.remove("dragging"); const k = gKey(id); (GPOS[k] = GPOS[k] || {})[drag.nid] = { x: drag.mx, y: drag.my }; saveGpos(); applyView(st, wrap); } }
+    drag = null; st.dragging = false; };
   cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
   cv.addEventListener("click", e => { if (cv._panned && Date.now() - cv._panned < 250) { e.stopPropagation(); e.preventDefault(); } }, true);
   cv.addEventListener("wheel", e => { e.preventDefault(); if (!st.view) return; const r = cv.getBoundingClientRect(); zoomAt(st, wrap, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
   return wrap;
 }
 function ensureVisible(st, wrap) { // if no card is on screen (after a resize, filter or bad pan), centre on the content
-  const cv = wrap.querySelector(".gcanvas"), v = st.view; if (!v || !cv.clientWidth) return;
+  const cv = wrap.querySelector(".gcanvas"), v = st.view; if (!v || !cv.clientWidth || st.dragging) return;
   const ns = Object.values(st.nodes).filter(n => n.isConnected && n.offsetWidth); if (!ns.length) return;
   const x0 = Math.min(...ns.map(n => n.offsetLeft)), y0 = Math.min(...ns.map(n => n.offsetTop)), x1 = Math.max(...ns.map(n => n.offsetLeft + n.offsetWidth)), y1 = Math.max(...ns.map(n => n.offsetTop + n.offsetHeight));
   const W = cv.clientWidth, H = cv.clientHeight, sx0 = v.x + x0 * v.k, sx1 = v.x + x1 * v.k, sy0 = v.y + y0 * v.k, sy1 = v.y + y1 * v.k;

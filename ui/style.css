@@ -736,3 +736,6 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .jcard.retryinfo{background:none;border-style:dashed;cursor:default}
 .jarrow.amber{color:var(--chk)}
 .jchip.amber{color:var(--chk);background:color-mix(in srgb,var(--chk) 14%,transparent)}
+.gcanvas.moving{cursor:grabbing}
+.gnode.dragging,.ggroup.dragging{z-index:5;box-shadow:var(--shadow2),0 0 0 2px var(--run);transition:none}
+.gcanvas .gnode,.gcanvas .ggroup{cursor:grab}

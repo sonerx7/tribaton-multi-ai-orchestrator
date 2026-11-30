@@ -46,6 +46,7 @@ const I18N = {
     graph:"Graph", listV:"List", toCheck:"Lead to check",
     gCompact:"Compact", gExpanded:"Expanded", gFailed:"Failed", gDirLR:"Left → right", gDirTB:"Top → bottom", gDir:"Layout direction", gHideOld:"Hide finished over 1 h", gAfter:"after", retryLbl2:"retry", hand_quota:"out of quota → handed over", hand_time:"time limit → continued", hand_other:"handed over", helpersX:"helpers ×{0}", zoomIn:"Zoom in", zoomOut:"Zoom out",
     r_quota:"out of quota", r_noai:"no AI was free", r_time:"time limit", r_tests:"tests failed", triedAs:"tried again as {0}", notRetried:"not retried yet", triedAgain:"tried again", retryOfX:"retry of {0}",
+    gReset:"Reset layout", gResetD:"Put every card back where Tribaton placed it",
     langBtn:"TR"
   },
   tr: {
@@ -93,6 +94,7 @@ const I18N = {
     graph:"Grafik ağı", listV:"Liste", toCheck:"Lider kontrol edecek",
     gCompact:"Sıkı", gExpanded:"Ayrıntılı", gFailed:"Başarısız", gDirLR:"Soldan sağa", gDirTB:"Yukarıdan aşağı", gDir:"Yön", gHideOld:"1 saatten eski bitenleri gizle", gAfter:"sonra", retryLbl2:"tekrar", hand_quota:"kota bitti → devredildi", hand_time:"süre doldu → devam", hand_other:"devredildi", helpersX:"yardımcı ×{0}", zoomIn:"Yakınlaştır", zoomOut:"Uzaklaştır",
     r_quota:"kota bitti", r_noai:"boşta AI yoktu", r_time:"süre doldu", r_tests:"testler geçmedi", triedAs:"yeniden denendi: {0}", notRetried:"henüz yeniden denenmedi", triedAgain:"yeniden denendi", retryOfX:"{0} işinin tekrarı",
+    gReset:"Yerleşimi sıfırla", gResetD:"Tüm kartları Tribaton'un koyduğu yere geri al",
     langBtn:"EN"
   }
 };
