@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.tmp
+ui/_shot*.png
+.env

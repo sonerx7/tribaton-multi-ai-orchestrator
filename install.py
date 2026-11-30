@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Install tribaton for this user: the `tribaton` command on PATH and the lead adapter for each AI.
+
+    python install.py                      # all three AIs
+    python install.py --only claude,codex  # some of them
+    python install.py --uninstall          # remove adapters and the PATH entry (state in ~/.tribaton is kept)
+    python install.py --dry-run            # show what would change
+
+Adapters (each is a thin pointer to docs/LEAD.md in this folder):
+    Claude  -> ~/.claude/skills/tribaton/SKILL.md
+    Codex   -> a marked block in ~/.codex/AGENTS.md
+    Gemini  -> a marked block in ~/.gemini/GEMINI.md (read by Gemini CLI and Antigravity)
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+H = Path.home()
+BEGIN, END = "<!-- tribaton:begin -->", "<!-- tribaton:end -->"
+TARGETS = {
+    "claude": (ROOT / "adapters/claude/SKILL.md", H / ".claude/skills/tribaton/SKILL.md", False),
+    "codex": (ROOT / "adapters/codex/AGENTS.md", H / ".codex/AGENTS.md", True),
+    "gemini": (ROOT / "adapters/gemini/GEMINI.md", H / ".gemini/GEMINI.md", True),
+}
+
+
+def render(src: Path) -> str:
+    return src.read_text(encoding="utf-8").replace("{{TRIBATON_ROOT}}", ROOT.as_posix())
+
+
+def upsert_block(path: Path, block: str | None, dry: bool) -> str:
+    """Insert, replace or (block=None) remove the marked tribaton block; the rest of the file is left alone."""
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    pat = re.compile(re.escape(BEGIN) + r".*?" + re.escape(END) + r"\n?", re.S)
+    if block is None:
+        new = pat.sub("", old)
+    elif pat.search(old):
+        new = pat.sub(lambda _: block.rstrip("\n") + "\n", old)
+    else:
+        new = (old.rstrip("\n") + "\n\n" if old.strip() else "") + block.rstrip("\n") + "\n"
+    if new == old:
+        return "unchanged"
+    if not dry:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(new, encoding="utf-8")
+    return "removed" if block is None else "written"
+
+
+def adapter(name: str, remove: bool, dry: bool) -> str:
+    src, dst, is_block = TARGETS[name]
+    if is_block:
+        return upsert_block(dst, None if remove else render(src), dry)
+    if remove:
+        if dst.exists() and not dry:
+            dst.unlink()
+            dst.parent.rmdir() if not any(dst.parent.iterdir()) else None
+        return "removed"
+    if not dry:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(render(src), encoding="utf-8")
+    return "written"
+
+
+def path_entry(remove: bool, dry: bool) -> str:
+    bindir = str(ROOT / "bin")
+    if os.name == "nt":
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_ALL_ACCESS) as key:
+            try:
+                cur, kind = winreg.QueryValueEx(key, "Path")
+            except FileNotFoundError:
+                cur, kind = "", winreg.REG_EXPAND_SZ
+            parts = [p for p in cur.split(";") if p]
+            has = any(os.path.normcase(p.rstrip("\\")) == os.path.normcase(bindir) for p in parts)
+            if remove == (not has):
+                return "unchanged"
+            parts = [p for p in parts if os.path.normcase(p.rstrip("\\")) != os.path.normcase(bindir)]
+            if not remove:
+                parts.append(bindir)
+            if not dry:
+                winreg.SetValueEx(key, "Path", 0, kind, ";".join(parts))
+        return f"{'removed from' if remove else 'added to'} user PATH: {bindir} (open a new terminal)"
+    link = H / ".local/bin/tribaton"
+    if remove:
+        if link.is_symlink() and not dry:
+            link.unlink()
+        return f"removed {link}"
+    if not dry:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(ROOT / "bin/tribaton")
+        (ROOT / "bin/tribaton").chmod(0o755)
+    return f"linked {link} (make sure ~/.local/bin is on PATH)"
+
+
+# Global rule files each AI reads, and rule patterns that clash with tribaton. (pattern, ai it limits, advice)
+GLOBAL_RULES = [H / ".claude/CLAUDE.md", H / ".codex/AGENTS.md", H / ".gemini/GEMINI.md", H / "AGENTS.md"]
+CONFLICTS = [
+    (r"codex.{0,40}(never|only when|unless|yalnız|asla|söylemedikçe)", "codex",
+     "Codex is limited by a global rule: disabled in ~/.tribaton/routing.json (allow with --allow codex)"),
+    (r"(gemini|antigravity|agy).{0,40}(never|asla|do not use|kullanma)", "gemini",
+     "Gemini is limited by a global rule: disabled in ~/.tribaton/routing.json (allow with --allow gemini)"),
+    (r"(never|do not|don't|no)\s+(use\s+)?(delegat\w*|subagents?)\b|(devretme|dağıtma)", "",
+     "a global rule forbids delegation: the lead should ask the user before tribaton run"),
+    (r"(skip-permissions|bypasspermissions).{0,40}(never|asla|forbid)", "",
+     "a global rule forbids skip-permissions: tribaton workers run headless with it (deny lists still apply)"),
+]
+
+
+def check_global_rules(allow: set, dry: bool) -> list:
+    """Find rules in the user's global AI instructions that clash with tribaton; disable a limited AI unless allowed.
+    Reads only rule files (never .env), changes nothing outside ~/.tribaton."""
+    import json
+    found, disable = [], set()
+    for f in GLOBAL_RULES:
+        if not f.exists():
+            continue
+        text = f.read_text(encoding="utf-8", errors="replace")
+        text = re.sub(re.escape(BEGIN) + r".*?" + re.escape(END), "", text, flags=re.S)  # skip our own block
+        for no, line in enumerate(text.splitlines(), 1):
+            for pat, ai, advice in CONFLICTS:
+                if re.search(pat, line, re.I):
+                    found.append(f"{f}:{no}: {line.strip()[:90]}\n      -> {advice}")
+                    if ai and ai not in allow:
+                        disable.add(ai)
+    if disable and not dry:
+        user_cfg = Path(os.environ.get("TRIBATON_HOME") or H / ".tribaton") / "routing.json"
+        cfg = json.loads((user_cfg if user_cfg.exists() else ROOT / "config/routing.json").read_text(encoding="utf-8"))
+        for ai in disable:
+            cfg.setdefault("enabled", {})[ai] = False
+        user_cfg.parent.mkdir(parents=True, exist_ok=True)
+        user_cfg.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        found.append(f"disabled {sorted(disable)} in {user_cfg}")
+    return found
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--only", default="claude,codex,gemini")
+    ap.add_argument("--uninstall", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--allow", default="", help="AIs to keep enabled even if a global rule limits them")
+    a = ap.parse_args()
+    names = [n.strip() for n in a.only.split(",") if n.strip()]
+    bad = [n for n in names if n not in TARGETS]
+    if bad:
+        raise SystemExit(f"unknown: {bad}; use claude, codex, gemini")
+    if sys.version_info < (3, 9):
+        raise SystemExit("tribaton needs Python 3.9 or newer")
+    print("tribaton", "uninstall" if a.uninstall else "install", "(dry run)" if a.dry_run else "")
+    if not a.uninstall:
+        hits = check_global_rules({x.strip() for x in a.allow.split(",") if x.strip()}, a.dry_run)
+        print("Global rule check:", "no conflicts" if not hits else "")
+        for h in hits:
+            print("  " + h)
+    print("  PATH   ", path_entry(a.uninstall, a.dry_run))
+    for n in names:
+        print(f"  {n:7}  {adapter(n, a.uninstall, a.dry_run):9} {TARGETS[n][1]}")
+    if not a.uninstall and not a.dry_run:
+        print("\nWhich AIs can work right now:")
+        subprocess.run([sys.executable, str(ROOT / "tribaton.py"), "doctor"])
+        print("\nOpen the live window: tribaton ui")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

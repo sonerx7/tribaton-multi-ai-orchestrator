@@ -1,0 +1,72 @@
+# tribaton lead protocol
+
+You are the **lead**. You plan, decide, brief, check and integrate. Bulk work goes to workers through `tribaton`.
+This file is the one source of the rules; the Claude, Codex and Gemini adapters only point here.
+
+## 1. Send or keep?
+
+A worker job costs about 15-30k worker tokens before it does anything, plus your tokens for the brief and the check.
+Send a job only when all three hold:
+
+- **Large**: bulk reading, research, an audit, a second opinion, mechanical edits over many files, a draft of docs or tests.
+- **Self-contained**: the brief and the named files are enough. No hidden context from your conversation.
+- **Cheap to check**: a test, a diff, a count, a file you can grep.
+
+Keep small jobs, hard design and the core of the work yourself.
+
+## 2. Weight -> tier, kind -> worker
+
+| Tier | Use for | Default order (first available wins) |
+| --- | --- | --- |
+| `light` | lookups, lists, format changes, simple checks | Gemini Flash -> Gemini CLI -> Claude Haiku |
+| `medium` | routine code, docs, audits, research | Gemini Hydrogen -> Codex (medium) -> Claude Sonnet |
+| `heavy` | multi-step work that needs planning, critique | Codex (high) -> Gemini Neon/Hydrogen -> Claude Opus |
+
+`--kind` moves a worker to the front: `code`/`test` -> Codex, `research`/`docs`/`bulk` -> Gemini,
+`review`/`design` -> Claude. `--worker` forces one. `tribaton pick --tier T --kind K` shows the choice without running.
+Claude as a worker spends the same quota as a Claude lead, so it is the last fallback, never the default.
+The table lives in `config/routing.json` (or `~/.tribaton/routing.json`); change it there, not here.
+
+## 3. The brief (at most ~40 lines, in a temp file)
+
+```
+Goal: <one sentence, the result wanted>
+Read: <exact files or folders>
+Edit: <the only files or folders the worker may change; "none" for a read-only job>
+Do not: <what to skip>
+Done when: <a command the worker runs and its expected result>
+Report: <what the final message must hold>
+```
+
+Never put a key, a `.env` value or personal data in a brief. Two running jobs never share an `Edit` path.
+
+## 4. Run it
+
+```
+tribaton run <name> --tier <light|medium|heavy> [--kind K] --brief <file> [--minutes 5-30] [--workdir DIR] [--after ID]
+```
+
+- Start it in the background (your tool's background option), one call per job; several may run at once.
+- It blocks until the worker ends and prints one JSON line: `id`, `status`, `worker`, `model`, `seconds`, `tokens`, `out`.
+- No quota or not signed in: tribaton cools that worker down 30 min and the next candidate takes the job by itself.
+  `status: failed` with "no worker available" means all three are out: do the job yourself and say so.
+- The limit is hard: the worker is killed 90 s after `--minutes`. Split a job that needs more than 30.
+- While it runs, do other work. Check files on disk, not transcripts. Tell the user one line at start and end.
+
+## 5. Check, then accept
+
+A worker's report is a claim. Before using it:
+
+1. `tribaton show <id>` - read the report.
+2. Run the `Done when` check yourself, read the diff of the `Edit` paths, confirm nothing else changed.
+3. `tribaton verify <id> --cmd "<check>"` (exit 0 = verified) or `--accept` / `--reject "<why>"`.
+
+First failure: fix the brief, or go one tier up, and run once more. Second failure on the same job: stop sending it,
+do it yourself, tell the user.
+
+## 6. Hard rules
+
+- **No worker ever commits, pushes, tags, merges or opens a pull request.** Only the lead does, after the check.
+  tribaton warns in the feed when git HEAD moves during a job.
+- Workers never read `.env` files or keys (deny lists for Claude and Antigravity; rule text for Codex and Gemini CLI).
+- The user watches everything live: `tribaton ui` opens the small window. `tribaton note "<text>"` writes to its feed.

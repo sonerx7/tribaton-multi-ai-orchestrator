@@ -1,0 +1,35 @@
+{
+  "_doc": "Which worker takes a job. Each tier lists candidates in order; the first available one runs, the next takes over when it cannot start (no quota, not signed in). 'kind' moves its preferred worker to the front. Edit freely; 'tribaton pick' shows the result.",
+  "lead": { "name": "claude", "model": "opus" },
+  "enabled": { "claude": true, "codex": true, "gemini": true },
+  "cooldown_minutes": 30,
+  "default_minutes": 20,
+  "max_minutes": 60,
+  "tiers": {
+    "light": [
+      { "worker": "gemini", "via": "agy", "model": "flash-medium$|flash" },
+      { "worker": "gemini", "via": "cli", "model": "" },
+      { "worker": "claude", "model": "haiku" }
+    ],
+    "medium": [
+      { "worker": "gemini", "via": "agy", "model": "hydrogen-high$|hydrogen|flash-high$" },
+      { "worker": "codex", "model": "gpt-6.2-sol", "effort": "medium" },
+      { "worker": "claude", "model": "sonnet" }
+    ],
+    "heavy": [
+      { "worker": "codex", "model": "gpt-6.2-sol", "effort": "high" },
+      { "worker": "gemini", "via": "agy", "model": "neon-high$|neon|hydrogen-xhigh$|hydrogen-high$" },
+      { "worker": "claude", "model": "opus" }
+    ]
+  },
+  "kinds": {
+    "_doc": "kind -> worker moved to the front of the tier list",
+    "code": "codex",
+    "test": "codex",
+    "research": "gemini",
+    "docs": "gemini",
+    "bulk": "gemini",
+    "review": "claude",
+    "design": "claude"
+  }
+}
