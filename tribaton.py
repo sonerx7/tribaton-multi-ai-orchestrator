@@ -28,9 +28,10 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -296,6 +297,9 @@ def why_failed(raw: str) -> str:
 def cool_down(wid: str, why: str) -> None:
     data = load_json(WORKERS, {})
     mins = int(config().get("cooldown_minutes", 30))
+    reset = re.search(r"resets? in (?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", why, re.I)  # the CLI says when quota returns
+    if reset and (reset.group(1) or reset.group(2)):
+        mins = max(mins, int(reset.group(1) or 0) * 60 + int(reset.group(2) or 0))
     data.setdefault(wid, {})["cooldown_until"] = (dt.datetime.now() + dt.timedelta(minutes=mins)).isoformat(
         timespec="seconds")
     data[wid]["reason"] = why[:160]
@@ -992,6 +996,10 @@ class Handler(BaseHTTPRequestHandler):
         # A custom header cannot be sent cross-site without CORS, so other web pages cannot drive these actions.
         if self.headers.get("X-Tribaton") != "1":
             return self.reply({"error": "missing X-Tribaton header"}, 403)
+        if self.path == "/api/shutdown":  # `tribaton ui --stop`
+            self.reply({"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
         if self.path == "/api/settings":
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -1055,6 +1063,15 @@ def app_browser() -> str | None:
 
 
 def cmd_ui(a) -> int:
+    if a.stop:
+        if not port_open(a.port):
+            print("the window server is not running")
+            return 0
+        req = urllib.request.Request(f"http://127.0.0.1:{a.port}/api/shutdown", data=b"{}", method="POST",
+                                     headers={"X-Tribaton": "1"})
+        urllib.request.urlopen(req, timeout=5).read()
+        print("window server stopped (running jobs are not affected)")
+        return 0
     if not port_open(a.port):
         kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
         py = sys.executable
@@ -1162,6 +1179,7 @@ def main(argv=None) -> int:
         if name == "ui":
             u.add_argument("--size", default="460x760")
             u.add_argument("--browser", action="store_true", help="normal browser tab instead of an app window")
+            u.add_argument("--stop", action="store_true", help="stop the background window server")
         u.set_defaults(fn=fn)
     a = ap.parse_args(argv)
     HOME.mkdir(parents=True, exist_ok=True)

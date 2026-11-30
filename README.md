@@ -2,6 +2,8 @@
 
 <h1 align="center">Tribaton · Multi-AI Orchestrator</h1>
 
+<p align="center"><b>English</b> · <a href="README.tr.md">Türkçe kullanım kılavuzu</a></p>
+
 **One lead AI conducts Claude Code, OpenAI Codex and Google Gemini as one team.**
 The lead plans and decides; Tribaton routes each job to the cheapest worker that fits, runs it under a hard time
 limit, falls back when a worker runs out of quota, records time and tokens, and lets you watch every AI live in a
@@ -223,6 +225,7 @@ The full lead protocol: [docs/LEAD.md](docs/LEAD.md).
 tribaton ui                 # app window, 460x760
 tribaton ui --size 1400x860
 tribaton ui --browser       # a normal browser tab
+tribaton ui --stop          # stop the background window server (jobs keep running)
 ```
 
 | Watch (narrow, Turkish) | Tree | Stats |
