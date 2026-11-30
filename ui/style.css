@@ -716,3 +716,7 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .btask.moved .go{color:var(--chk)}
 .btask.wait{border-style:dashed;background:none}
 .bhelp{color:var(--run)!important}
+.rnew{position:absolute;bottom:-2px;right:-2px;width:8px;height:8px;border-radius:50%;background:var(--run);box-shadow:0 0 0 2px var(--bg)}
+.sheetp{margin:0;color:var(--mute);font-size:13.5px}
+.sheetck{display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer}
+.sheetc .acts{justify-content:flex-end}

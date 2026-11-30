@@ -341,17 +341,13 @@ const HID = (() => { try { return JSON.parse(localStorage.getItem("tb_hidden") |
 const saveHid = () => { try { localStorage.setItem("tb_hidden", JSON.stringify(HID)); } catch (e) {} };
 const working = x => !!(x.running || x.queued || isBusy(x));
 const lastAct = x => Math.max(tms(x.doing_t) || 0, tms(x.step_t) || 0, tms(x.last) || 0);
-function isHidden(x) { // a hidden chat comes back by itself when it starts new work
-  if (!HID[x.id]) return false;
-  if (working(x) && lastAct(x) > HID[x.id]) { delete HID[x.id]; saveHid(); return false; }
-  return true;
-}
+function isHidden(x) { return !!HID[x.id]; } // hidden stays hidden; new activity only marks the eye button
 function hideChats(ids) { ids.forEach(id => { HID[id] = Date.now(); if (S.session === id) S.session = ""; }); saveHid(); $("side").dataset.sig = ""; render(); }
 function unhide(id) { delete HID[id]; saveHid(); $("side").dataset.sig = ""; render(); }
 function sideMenu(e, x) {
   e.preventDefault(); closeMenu();
   const m = h("div", "cmenu"); m.id = "cmenu";
-  m.append(isHidden(x) ? btn("mi", T("unhide"), () => { closeMenu(); unhide(x.id); }) : btn("mi", T("hide"), () => { closeMenu(); hideChats([x.id]); }), btn("mi", T("hideIdle"), () => { closeMenu(); hideChats(sessionsAll().filter(y => !working(y)).map(y => y.id)); }), btn("mi bad", T("removeGood"), () => { closeMenu(); sheet(sessTitle(x), [[T("removeGood"), T("removeGoodD"), () => cleanUp({ session: x.id })]]); }));
+  m.append(isHidden(x) ? btn("mi", T("unhide"), () => { closeMenu(); unhide(x.id); }) : btn("mi", T("hide"), () => { closeMenu(); hideChats([x.id]); }), btn("mi", T("hideIdle"), () => { closeMenu(); hideChats(sessionsAll().filter(y => !working(y)).map(y => y.id)); }), btn("mi bad", T("removeGood"), () => { closeMenu(); removeSheet(x); }));
   Object.assign(m.style, { left: Math.min(e.clientX, innerWidth - 220) + "px", top: e.clientY + "px" });
   document.body.appendChild(m);
   setTimeout(() => addEventListener("click", closeMenu, { once: true }), 0);
@@ -378,6 +374,14 @@ function sheet(title, items) { // small calm dialog; each item = [label, explana
     card.appendChild(h("div", "sheetrow", null, [h("div", "", null, [h("b", "", lab), h("span", "", sub)]), go]));
   });
   card.appendChild(btn("btn", T("cancel"), closeSheet));
+  bg.appendChild(card); document.body.appendChild(bg);
+}
+function removeSheet(x) { // delete this chat's history in Tribaton only; optionally stop tracking it
+  closeSheet();
+  const bg = h("div", "sheetbg"); bg.id = "sheet"; bg.onclick = e => { if (e.target === bg) closeSheet(); };
+  const cb = h("input"); cb.type = "checkbox"; cb.checked = true;
+  const card = h("div", "sheetc", null, [h("h3", "", sessTitle(x)), h("p", "sheetp", T("removeGoodD")), h("label", "sheetck", null, [cb, h("span", "", T("stopTrack"))]),
+    h("div", "acts", null, [btn("btn", T("cancel"), closeSheet), btn("btn danger", T("confirm"), () => { closeSheet(); cleanUp({ session: x.id, ignore: cb.checked }); })])]);
   bg.appendChild(card); document.body.appendChild(bg);
 }
 function closeSheet() { const e = $("sheet"); if (e) e.remove(); }
@@ -417,7 +421,7 @@ function renderSide() {
   if (!ss.length) side.appendChild(h("p", "smute", T("noChats")));
   const foot = h("div", "sbottom");
   const eye = btn("rbtn" + (S.showHidden ? " on" : ""), null, () => { S.showHidden = !S.showHidden; try { localStorage.setItem("tb_showhid", S.showHidden ? "1" : "0"); } catch (e) {} render(); }, S.showHidden ? T("hideHidden") : T("showHiddenN", hid.length));
-  eye.appendChild(icon(S.showHidden ? "eye" : "eyeoff")); if (hid.length) eye.appendChild(h("span", "rcount", String(hid.length)));
+  eye.appendChild(icon(S.showHidden ? "eye" : "eyeoff")); if (hid.length) eye.appendChild(h("span", "rcount", String(hid.length))); if (hid.some(x => lastAct(x) > HID[x.id])) { eye.appendChild(h("i", "rnew")); eye.title += " · " + T("hidNew"); }
   const more = btn("rbtn", null, e => {
     e.stopPropagation(); closeMenu();
     const m = h("div", "cmenu"); m.id = "cmenu"; const r = more.getBoundingClientRect();
@@ -436,6 +440,7 @@ function renderSide() {
 function workerState(w, running) {
   const cool = w.cooldown_until && Date.parse(w.cooldown_until) > nowMs();
   if (!w.available && !cool) return { k: "off", t: w.reason ? T("offWhy", w.reason) : T("off") };
+  if (cool && running) return { k: "work", t: T("outFinishing", running) + " · " + T("outUntil", whenTxt(w.cooldown_until)) }; // quota hit, but a job still finishes
   if (cool) return { k: "cool", t: T("outUntil", whenTxt(w.cooldown_until)) };
   if (running) return { k: "work", t: T("working") };
   return { k: "free", t: T("idle") };

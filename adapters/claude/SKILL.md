@@ -13,7 +13,7 @@ job yourself and never run `tribaton`.
 
 When the user gives one of these words as the argument, run only that and reply with its output in a few lines:
 
-- `on` -> `tribaton on` (checks the AIs, starts the window server, opens the window). Give the user the address it
+- `on` -> `tribaton on` (checks the AIs, starts the window server; no window pops up). Give the user the address it
   prints (http://127.0.0.1:7337/ by default) and which AIs are ready or off and why.
 - `off` -> `tribaton off` (stops the window server; running jobs finish on their own).
 - `status` -> `tribaton status`.

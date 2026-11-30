@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -43,6 +43,17 @@ LEDGER = HOME / "ledger.tsv"
 WORKERS = HOME / "workers.json"
 SETTINGS = HOME / "settings.json"
 SESSIONS = HOME / "sessions.json"
+IGNORED = HOME / "ignored.json"  # chats removed from Tribaton that must not come back (the chat itself is untouched)
+
+
+def ignored() -> set:
+    return set(load_json(IGNORED, []))
+
+
+def ignore_session(sid: str, on: bool = True) -> None:
+    ids = ignored()
+    (ids.add if on else ids.discard)(sid)
+    save_json(IGNORED, sorted(ids))
 LOCKS = HOME / "locks"
 PORT = int(os.environ.get("TRIBATON_PORT") or 7337)
 IS_WIN = os.name == "nt"
@@ -234,7 +245,9 @@ def name_session(title: str) -> dict:
 
 def sessions(jobs: list) -> list:
     """One row per lead chat: its title, lead, folder, and how many of its jobs run or wait."""
-    named = load_json(SESSIONS, {})
+    skip = ignored()
+    named = {k: v for k, v in load_json(SESSIONS, {}).items() if k not in skip}
+    jobs = [j for j in jobs if j.get("session") not in skip]
     rows: dict = {}
     for j in sorted(jobs, key=lambda j: j.get("created") or ""):
         sid = j.get("session") or "unknown"
@@ -549,8 +562,9 @@ def build_cmd(c: dict, out_txt: Path, prompt: str, wd: Path) -> tuple[list[str],
                                                             "Read(**/.env.*)"]
         if c.get("subagents") == "off":
             deny += ["Agent", "Task"]  # Claude's subagent tool (named Task in older versions)
-        argv = [*binx("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode",
-                "bypassPermissions", "--disallowedTools", *deny]
+        # --no-session-persistence: a worker is never saved as a chat, so it never shows up in the user's chat list
+        argv = [*binx("claude"), "-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose",
+                "--permission-mode", "bypassPermissions", "--disallowedTools", *deny]
         if config().get("lean_workers", True):
             # --safe-mode: no CLAUDE.md, plugins, hooks, MCP servers or skills (measured 62.9k -> 38.9k input tokens);
             # --tools: only the tools a job needs (with it, 8.3k). Also keeps the user's plugins out of the worker.
@@ -635,6 +649,19 @@ def parse_output(c: dict, raw: str, out_txt: Path) -> tuple[str, dict, bool]:
         usage["input"] += int(tk.get("prompt", 0))
         usage["output"] += int(tk.get("candidates", 0)) + int(tk.get("thoughts", 0))
     return str(data.get("response", "")), usage, bool(data.get("response"))
+
+
+def worker_env() -> dict:
+    """The worker's environment, cut loose from the lead's chat and editor: without this a `claude -p` worker
+    inherits the lead's session id and the editor's connection, joins the user's chat list and can collide with the
+    lead's own conversation."""
+    env = dict(os.environ)
+    for k in list(env):
+        if k == "CLAUDECODE" or k.startswith(("CLAUDE_CODE_", "CLAUDE_PID", "CLAUDE_AGENT_SDK", "CLAUDE_EFFORT",
+                                              "VSCODE_IPC", "CODEX_SESSION", "TRIBATON_SESSION")):
+            env.pop(k)
+    env.pop("ENABLE_IDE_INTEGRATION", None)
+    return env
 
 
 def track_helpers(job: dict, c: dict, lines: list) -> None:
@@ -735,8 +762,7 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
     argv, stdin_text = build_cmd(c, out_txt, prompt, wd)
     if not argv or not argv[0]:
         return "nostart", f"{c['worker']} binary not found"
-    env = dict(os.environ)
-    env.pop("CLAUDECODE", None)  # let a nested `claude -p` start inside a Claude Code session
+    env = worker_env()
     env["TRIBATON_WORKER"] = job["id"]  # a worker that reads a lead adapter must not start jobs of its own
     if c["worker"] == "claude" and c.get("subagent_model"):
         env["CLAUDE_CODE_SUBAGENT_MODEL"] = c["subagent_model"]  # subagents run on a cheaper model than the worker
@@ -1396,7 +1422,8 @@ def all_jobs(limit: int = 200) -> list[dict]:
 
 def state() -> dict:
     ws = wake_rested(load_json(WORKERS, {}) or {})
-    jobs = all_jobs()
+    skip = ignored()
+    jobs = [j for j in all_jobs() if j.get("session") not in skip]  # removed chats stay out of the window
     tok = {w: 0 for w in WORKER_IDS}
     for j in jobs:
         t = j.get("tokens") or {}
@@ -1544,7 +1571,7 @@ def cmd_hook(a) -> int:
         d = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") or "{}")
         sid = str(d.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")[:80]
         name = d.get("hook_event_name", "")
-        if not sid:
+        if not sid or sid in ignored():  # a chat removed from Tribaton is not tracked again
             return 0
         with file_lock(SESSIONS) as held:
             if not held:
@@ -1657,6 +1684,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.body()
                 if not (body.get("session") or body.get("days") or body.get("all")):
                     return self.reply({"error": "say what to clean: session, days or all"}, 400)
+                if body.get("session") and body.get("ignore"):  # remove from Tribaton and stop tracking it
+                    ignore_session(str(body["session"]))
                 return self.reply({"ok": True, **prune(float(body["days"]) if body.get("days") else None,
                                                        str(body.get("session") or ""), bool(body.get("all")))})
             except (ValueError, TypeError) as exc:
@@ -1760,8 +1789,14 @@ def auto_prune() -> None:
 
 
 def cmd_clean(a) -> int:
+    if a.unignore:
+        ignore_session(a.unignore, False)
+        print(f"{a.unignore} is tracked again")
+        return 0
     if not (a.days or a.session or a.all):
         raise SystemExit("say what to clean: --days N, --session ID or --all")
+    if a.ignore and a.session:
+        ignore_session(a.session)
     r = prune(a.days, a.session or "", a.all)
     print(f"removed {r['jobs']} finished job(s) and {r['chats']} chat(s); running jobs and stats are kept")
     return 0
@@ -1810,9 +1845,11 @@ def app_browser() -> str | None:
 
 
 def cmd_on(a) -> int:
-    """Start Tribaton: check the AIs, start the window server, open the window, print where it is."""
+    """Start Tribaton: check the AIs, start the window server and print where it is. The window opens only with
+    --open (or `tribaton ui`), so turning Tribaton on never pops a browser up."""
     ws = probe()
     a.stop, a.browser = False, a.browser
+    a.no_window = not getattr(a, "open", False)
     cmd_ui(a)
     st = settings()
     print(f"Tribaton is ON  ->  http://127.0.0.1:{a.port}/")
@@ -1973,6 +2010,8 @@ def main(argv=None) -> int:
     cl.add_argument("--days", type=float, help="finished jobs and idle chats older than N days")
     cl.add_argument("--session", help="one chat and its finished jobs")
     cl.add_argument("--all", action="store_true", help="start tracking from now")
+    cl.add_argument("--ignore", action="store_true", help="with --session: never track that chat again")
+    cl.add_argument("--unignore", metavar="ID", help="track a removed chat again")
     cl.set_defaults(fn=cmd_clean)
     hk = sub.add_parser("hook", help=argparse.SUPPRESS)  # Claude Code hook entry (stdin JSON)
     hk.set_defaults(fn=cmd_hook)
@@ -1992,6 +2031,7 @@ def main(argv=None) -> int:
             u.add_argument("--size", default="460x760")
             u.add_argument("--browser", action="store_true", help="normal browser tab instead of an app window")
             u.add_argument("--stop", action="store_true", help="stop the background window server")
+            u.add_argument("--open", action="store_true", help="with `on`: also open the window")
             u.add_argument("--no-window", action="store_true", help="start the server only")
         u.set_defaults(fn=fn)
     for stream in (sys.stdout, sys.stderr):  # a Windows pipe uses the locale code page, which has no "✓"
