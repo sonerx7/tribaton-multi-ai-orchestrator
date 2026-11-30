@@ -728,3 +728,11 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .aic.cool .aif .lastj{width:100%}
 .aic.cool .aif > .mut{white-space:nowrap}
 .aic.cool .aif .lastj{min-width:0;overflow-wrap:anywhere}
+.gfail{display:flex;flex-direction:column;gap:2px;margin-top:6px;font-size:11.5px}
+.gfail .why{color:var(--bad);font-weight:600}
+.gfail .mut{font-size:11px}
+.lnk2{border:0;background:none;padding:0;text-align:left;color:var(--chk);font-weight:600;cursor:pointer;font-size:11.5px}
+.lnk2:hover{text-decoration:underline}
+.jcard.retryinfo{background:none;border-style:dashed;cursor:default}
+.jarrow.amber{color:var(--chk)}
+.jchip.amber{color:var(--chk);background:color-mix(in srgb,var(--chk) 14%,transparent)}

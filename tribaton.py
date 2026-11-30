@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.4.2"
+VERSION = "2.4.3"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -946,6 +946,29 @@ def running_on(worker: str, except_id: str = "") -> int:
                and j.get("id") != except_id)
 
 
+def find_earlier_try(job: dict, brief: str) -> str:
+    """The newest unsuccessful job of the same chat this one repeats: same name without a -r2 / -retry / -v2 suffix,
+    or the very same brief. Lets the window draw 'failed -> tried again' even when the lead started a new job."""
+    base = re.sub(r"(-(r|retry|try|v)\d*)+$", "", job["name"], flags=re.I)
+    for j in all_jobs(400):
+        if j.get("id") == job["id"] or j.get("session") != job.get("session"):
+            continue
+        if (j.get("created") or "") >= (job.get("created") or "9999"):  # only an earlier job can be the one retried
+            continue
+        if j.get("status") not in ("failed", "killed", "rejected"):
+            continue
+        same_name = re.sub(r"(-(r|retry|try|v)\d*)+$", "", j.get("name", ""), flags=re.I) == base and j["name"] != job["name"]
+        same_brief = False
+        if not same_name:
+            try:
+                same_brief = (JOBS / j["id"] / "brief.md").read_text(encoding="utf-8").strip() == brief.strip()
+            except OSError:
+                pass
+        if same_name or same_brief:
+            return j["id"]
+    return ""
+
+
 def new_id() -> str:
     return f"{dt.datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
 
@@ -990,6 +1013,10 @@ def run_job(a) -> int:
     if a.session:
         sess["id"] = a.session
     job.update(session=sess["id"], session_lead=sess["lead"], session_app=sess["app"])
+    if not job["retry_of"]:  # the lead re-issued a failed job by hand ("x-r2", "x-retry" or the same brief): link them
+        job["retry_of"] = find_earlier_try(job, brief)
+        if job["retry_of"]:
+            event("note", f"new try of {job['retry_of']}", jid)
     (JOBS / jid).mkdir(parents=True, exist_ok=True)
     (JOBS / jid / "brief.md").write_text(brief, encoding="utf-8")
     save_job(job)

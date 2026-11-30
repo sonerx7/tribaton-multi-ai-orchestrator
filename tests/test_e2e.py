@@ -178,6 +178,15 @@ class E2E(unittest.TestCase):
         self.assertEqual(job["handoffs"], 1)
         self.assertTrue(json.loads((self.home / "workers.json").read_text())["claude"]["cooldown_until"])
 
+    def test_hand_reissued_job_links_to_failed_one(self):
+        env = dict(self.env, TRIBATON_SESSION="chat-r", TRIBATON_BIN_CLAUDE=fake("busy_fail"))
+        args = ("--tier", "light", "--worker", "claude", "--text", "Goal: x", "--workdir", str(self.work))
+        self.run_cli("run", "sacore-fixes", *args, "--id", "t-r1", env=env)
+        env2 = dict(env, TRIBATON_BIN_CLAUDE=fake("claude_ok"))
+        self.run_cli("run", "sacore-fixes-r2", *args, "--id", "t-r2", env=env2)
+        self.assertEqual(self.job("t-r1")["status"], "failed")
+        self.assertEqual(self.job("t-r2")["retry_of"], "t-r1")
+
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
         p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)

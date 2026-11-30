@@ -12,7 +12,7 @@ const I18N = {
     emptyDone:"Finished jobs land here.",
     hop_noquota:"ran out of quota → passed on", hop_failed:"got stuck → passed on", hop_time:"too slow → passed on", hop_stopped:"stopped → passed on",
     race:"race", raceTip:"A race: two AIs answer the same question, the lead keeps the better answer.",
-    st_queued:"Waiting", st_running:"Working", st_done:"Finished · lead to check", st_verified:"Accepted", st_failed:"Didn't work", st_killed:"Stopped", st_rejected:"Sent back",
+    st_queued:"Waiting", st_running:"Working", st_done:"Finished · lead to check", st_verified:"Accepted", st_failed:"Failed", st_killed:"Stopped", st_rejected:"Sent back",
     oc_running:"working", oc_done:"finished", oc_noquota:"ran out of quota", oc_failed:"got stuck", oc_stopped:"was stopped", oc_time:"ran out of time",
     tier_light:"Small", tier_medium:"Normal", tier_heavy:"Big",
     tierTip_light:"Small job: a quick, light model, about 5 minutes", tierTip_medium:"Normal job: a medium model, about 15 minutes", tierTip_heavy:"Big job: the strongest model, up to 30 minutes",
@@ -45,6 +45,7 @@ const I18N = {
     s_at:"At {0}, {1}.", s_atLead:"{0} (lead): {1}", liveNow:"Live", stepBack:"One step back", stepFwd:"One step forward", helpersN:"{0} helpers, {1} running", helpersT:"Helpers", afterX:"after {0}", accBy:"Accepted by the lead", rejBy:"Sent back by the lead", journeys:"Journeys", chart:"Chart", reactivate:"Reactivate (I switched account)", reactShort:"Reactivate · I switched account", reactD:"Use after signing in with another account: the AI can take jobs again.", backInTeam:"{0} is back in the team", reactFail:"Could not reactivate.", account:"Account",
     graph:"Graph", listV:"List", toCheck:"Lead to check",
     gCompact:"Compact", gExpanded:"Expanded", gFailed:"Failed", gDirLR:"Left → right", gDirTB:"Top → bottom", gDir:"Layout direction", gHideOld:"Hide finished over 1 h", gAfter:"after", retryLbl2:"retry", hand_quota:"out of quota → handed over", hand_time:"time limit → continued", hand_other:"handed over", helpersX:"helpers ×{0}", zoomIn:"Zoom in", zoomOut:"Zoom out",
+    r_quota:"out of quota", r_noai:"no AI was free", r_time:"time limit", r_tests:"tests failed", triedAs:"tried again as {0}", notRetried:"not retried yet", triedAgain:"tried again", retryOfX:"retry of {0}",
     langBtn:"TR"
   },
   tr: {
@@ -58,7 +59,7 @@ const I18N = {
     emptyDone:"Biten işler buraya düşer.",
     hop_noquota:"kotası bitti → devretti", hop_failed:"takıldı → devretti", hop_time:"yavaş kaldı → devretti", hop_stopped:"durduruldu → devretti",
     race:"yarış", raceTip:"Yarış: iki AI aynı soruyu cevaplar, lider iyi olanı seçer.",
-    st_queued:"Bekliyor", st_running:"Çalışıyor", st_done:"Bitti · lider kontrol edecek", st_verified:"Kabul edildi", st_failed:"Olmadı", st_killed:"Durduruldu", st_rejected:"Geri gönderildi",
+    st_queued:"Bekliyor", st_running:"Çalışıyor", st_done:"Bitti · lider kontrol edecek", st_verified:"Kabul edildi", st_failed:"Başarısız", st_killed:"Durduruldu", st_rejected:"Geri gönderildi",
     oc_running:"çalışıyor", oc_done:"bitirdi", oc_noquota:"kotası bitti", oc_failed:"takıldı", oc_stopped:"durduruldu", oc_time:"süresi doldu",
     tier_light:"Küçük", tier_medium:"Normal", tier_heavy:"Büyük",
     tierTip_light:"Küçük iş: hızlı, hafif model, yaklaşık 5 dakika", tierTip_medium:"Normal iş: orta model, yaklaşık 15 dakika", tierTip_heavy:"Büyük iş: en güçlü model, en fazla 30 dakika",
@@ -91,6 +92,7 @@ const I18N = {
     s_at:"{0} saatinde: {1}.", s_atLead:"{0} (lider): {1}", liveNow:"Canl\u0131", stepBack:"Bir ad\u0131m geri", stepFwd:"Bir ad\u0131m ileri", helpersN:"{0} yard\u0131mc\u0131, {1} \u00e7al\u0131\u015f\u0131yor", helpersT:"Yard\u0131mc\u0131lar", afterX:"{0} sonras\u0131", accBy:"Lider kabul etti", rejBy:"Lider geri g\u00f6nderdi", journeys:"Yolculuklar", chart:"Grafik", reactivate:"Yeniden etkinle\u015ftir (hesap de\u011fi\u015ftirdim)", reactShort:"Yeniden etkinleştir · hesap değiştirdim", reactD:"Ba\u015fka bir hesapla girdikten sonra kullan: AI yeniden i\u015f alabilir.", backInTeam:"{0} ekibe geri d\u00f6nd\u00fc", reactFail:"Yeniden etkinle\u015ftirilemedi.", account:"Hesap",
     graph:"Grafik ağı", listV:"Liste", toCheck:"Lider kontrol edecek",
     gCompact:"Sıkı", gExpanded:"Ayrıntılı", gFailed:"Başarısız", gDirLR:"Soldan sağa", gDirTB:"Yukarıdan aşağı", gDir:"Yön", gHideOld:"1 saatten eski bitenleri gizle", gAfter:"sonra", retryLbl2:"tekrar", hand_quota:"kota bitti → devredildi", hand_time:"süre doldu → devam", hand_other:"devredildi", helpersX:"yardımcı ×{0}", zoomIn:"Yakınlaştır", zoomOut:"Uzaklaştır",
+    r_quota:"kota bitti", r_noai:"boşta AI yoktu", r_time:"süre doldu", r_tests:"testler geçmedi", triedAs:"yeniden denendi: {0}", notRetried:"henüz yeniden denenmedi", triedAgain:"yeniden denendi", retryOfX:"{0} işinin tekrarı",
     langBtn:"EN"
   }
 };

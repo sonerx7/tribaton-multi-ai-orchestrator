@@ -903,7 +903,7 @@ function helperLines(j, box) { // "↳ Scan tests · haiku" with a spinner while
 const helpersText = j => (j.helpers || []).map(x => "↳ " + plain(x.text) + (x.model ? " · " + x.model : "") + (x.done ? " ✓" : " …")).join("\n");
 function renderJourneys(box) {
   const jobs = jobsOf().filter(j => j.created || j.started).sort((a, b) => String(b.created || b.started).localeCompare(String(a.created || a.started)));
-  const sig = JSON.stringify([LANG, S.session, jobs.map(j => [j.id, j.status, j.worker, (j.hops || []).length, (j.helpers || []).map(x => x.done), j.verify_note]), Math.floor(nowMs() / 15000)]);
+  const sig = JSON.stringify([LANG, S.session, jobs.map(j => [j.id, j.status, j.worker, (j.hops || []).length, (j.helpers || []).map(x => x.done), j.verify_note, retrySig(j)]), Math.floor(nowMs() / 15000)]);
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.textContent = "";
   if (!jobs.length) { box.appendChild(h("div", "empty", null, [h("b", "", T("emptyFlow")), h("span", "", T("emptyFlowHow"))])); return; }
   const groups = [], by = {};
@@ -942,6 +942,8 @@ function journey(j) {
     arrow();
     card("check " + stCls(j.status), "", [h("span", "jk", T("lead")), h("b", "", j.status === "verified" ? T("accBy") : j.status === "rejected" ? T("rejBy") : T("st_done"))], j.verify_note || "");
   }
+  const rl = retryLine(j); if (rl) { const c = h("div", "jcard retryinfo"); c.appendChild(rl); cards.appendChild(h("span", "jarrow amber", "↻")); cards.appendChild(c); }
+  if (j.retry_of) { const o = jobById(j.retry_of); cards.firstChild.appendChild(h("span", "jchip amber", T("retryOfX", o ? o.name : j.retry_of))); }
   row.appendChild(cards);
   return row;
 }
@@ -971,6 +973,24 @@ function gToolbar(box) {
   bar.appendChild(leg);
   return bar;
 }
+// why a job failed, in plain words, and whether it was tried again
+function failReason(j) {
+  const hp = hopsOf(j), last = hp[hp.length - 1] || {}, txt = [last.note, firstLine(j.summary), j.warning].filter(Boolean).join(' ');
+  if (/quota|resource_exhausted|429/i.test(txt) || ocKey(last.outcome) === 'noquota') return T('r_quota');
+  if (/no worker|no ai|not available|cooling/i.test(txt)) return T('r_noai');
+  if (/time limit|timed out|timeout/i.test(txt) || ocKey(last.outcome) === 'time') return T('r_time');
+  if (/test/i.test(txt)) return T('r_tests');
+  return cut(firstLine(j.summary) || last.note || '', 70);
+}
+function retryLine(j) {
+  if (!['failed', 'killed', 'rejected'].includes(j.status)) return null;
+  const box = h('div', 'gfail'), why = failReason(j); if (why) box.appendChild(h('span', 'why', why));
+  const r = jobsAll().find(x => x.retry_of === j.id);
+  if (r) { const b = btn('lnk2', '→ ' + T('triedAs', r.name) + ' ' + (r.status === 'verified' ? '✓ ' : '') + stLabel(r.status), e => { e.stopPropagation(); openJob(r.id); }); box.appendChild(b); }
+  else box.appendChild(h('span', 'mut', T('notRetried')));
+  return box;
+}
+const retrySig = j => { const r = jobsAll().find(x => x.retry_of === j.id); return r ? r.id + r.status : ''; };
 function graphNode(j) { // compact card: header, one slot per AI, helpers, verdict
   const n = h("div", "gnode s-" + j.status);
   n.style.setProperty("--c", wcol(j.worker));
@@ -991,6 +1011,7 @@ function graphNode(j) { // compact card: header, one slot per AI, helpers, verdi
   if (!hp.length) n.appendChild(h("div", "gslot wait", null, [h("i", "gchip"), h("span", "gm", T("st_queued"))]));
   const v = j.status === "verified" ? T("accBy") : j.status === "rejected" ? T("rejBy") : j.status === "done" ? T("toCheck") : "";
   if (v) n.appendChild(h("div", "gfoot " + stCls(j.status), v));
+  const rl = retryLine(j); if (rl) n.appendChild(rl);
   n.onclick = () => openJob(j.id);
   return n;
 }
@@ -1014,6 +1035,7 @@ function graphGroup(j) { // expanded: the job as a frame with start ● → one 
   const verdict = j.status === "verified" ? T("accBy") : j.status === "rejected" ? T("rejBy") : j.status === "done" ? T("toCheck") : j.status === "running" ? "" : stLabel(j.status);
   row.appendChild(h("span", "bend s-" + j.status, null, [h("i"), h("small", "", verdict || "…")]));
   g.append(h("i", "pin in"), h("i", "pin out"), row);
+  const rl = retryLine(j); if (rl) g.appendChild(rl);
   g.onclick = () => openJob(j.id);
   return g;
 }
@@ -1060,7 +1082,7 @@ function renderGraph(box, quick) {
     const keep = {};
     jobs.forEach(j => {
       keep[j.id] = 1;
-      const k = JSON.stringify([LANG, GOPT.mode, j.status, j.worker, j.hops, (j.helpers || []).map(x => [x.done, x.text]), j.effort, j.model, j.verify_note]);
+      const k = JSON.stringify([LANG, GOPT.mode, retrySig(j), j.status, j.worker, j.hops, (j.helpers || []).map(x => [x.done, x.text]), j.effort, j.model, j.verify_note]);
       let n = st.nodes[j.id];
       if (!n || n._k !== k) {
         const nn = GOPT.mode === "expanded" ? graphGroup(j) : graphNode(j); nn._k = k; nn.dataset.id = j.id;
@@ -1093,7 +1115,7 @@ function renderGraph(box, quick) {
       const n = st.nodes[j.id], bad = ["failed", "killed"].includes(j.status), stc = (j.status === "running" ? " flow" : "") + (bad ? " bad" : "");
       edge(lead, n, "hand" + stc, "__lead", j.id);
       (j.after || []).forEach(a => { if (st.nodes[a]) edge(st.nodes[a], n, "dep", a, j.id, T("gAfter")); });
-      if (j.retry_of && st.nodes[j.retry_of]) edge(st.nodes[j.retry_of], n, "retry", j.retry_of, j.id, T("retryLbl2"));
+      if (j.retry_of && st.nodes[j.retry_of]) edge(st.nodes[j.retry_of], n, "retry", j.retry_of, j.id, T("triedAgain"));
     });
     if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap, jobs); } else applyView(st, wrap);
     st.ready = true;
