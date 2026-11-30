@@ -27,6 +27,8 @@ Otherwise read and follow the protocol: `{{TRIBATON_ROOT}}/docs/LEAD.md`. It is 
 Claude Code specifics:
 
 - Run `tribaton run ...` with the Bash tool's `run_in_background: true`; you are notified when it ends. Never poll.
+- After `tribaton retry` or `tribaton race` (they return at once), start `tribaton wait <ids>` with
+  `run_in_background: true`, so you are told when they end.
 - Write briefs into your scratchpad directory.
 - Name the session once per chat: `tribaton session "<topic>"` (your session id is detected).
 - Start Tribaton once per session when you begin delegating: `tribaton on`.

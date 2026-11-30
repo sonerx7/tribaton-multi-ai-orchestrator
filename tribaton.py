@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.4.5"
+VERSION = "2.4.6"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -1497,6 +1497,32 @@ def cmd_status(a) -> int:
     return 0
 
 
+def cmd_wait(a) -> int:
+    """Block until the given jobs end (or --group, a race's group), then print one short line each.
+    For jobs started detached (retry, race, a backgrounded run): run this in the background to be told when they end."""
+    deadline = time.time() + a.timeout * 60
+    while True:
+        jobs = [j for j in all_jobs(400) if (a.group and j.get("group") == a.group)]
+        for jid in a.ids:
+            try:
+                jobs.append(load_job(jid))
+            except SystemExit as exc:
+                print(f"{jid}: {exc}")
+                return 2
+        open_ = [j for j in jobs if j.get("status") not in FINAL]
+        if not open_ or time.time() > deadline:
+            break
+        time.sleep(3)
+    for j in jobs:
+        hops = " -> ".join(f"{h['worker']} ({h['outcome']})" for h in j.get("hops", [])) or j.get("worker") or "-"
+        line = (plain(j.get("summary", "")).strip().splitlines() or [""])[0][:140]
+        print(f"{j['id']} {j['name']}: {j['status']} | {hops} | {line}")
+    left = [j for j in jobs if j.get("status") not in FINAL]
+    if left:
+        print(f"still running after {a.timeout} min: {', '.join(j['name'] for j in left)}")
+    return 0 if not left and all(j.get("status") in ("done", "verified") for j in jobs) else 1
+
+
 def cmd_show(a) -> int:
     """Short by default (the lead pays for every line it reads); --json for the full record."""
     job = load_job(a.id)
@@ -1998,6 +2024,11 @@ def main(argv=None) -> int:
     rt.add_argument("--worker", choices=WORKER_IDS)
     rt.add_argument("--up", action="store_true", help="one tier heavier (light -> medium -> heavy)")
     rt.set_defaults(fn=lambda a: (print(retry_job(load_job(a.id), a.worker or "", a.up)), 0)[1])
+    wt = sub.add_parser("wait", help="wait for jobs to end, then print one line each (run it in the background)")
+    wt.add_argument("ids", nargs="*")
+    wt.add_argument("--group", help="a race's group id")
+    wt.add_argument("--timeout", type=float, default=60, help="minutes (default 60)")
+    wt.set_defaults(fn=cmd_wait)
     stp = sub.add_parser("stop", help="stop a running job")
     stp.add_argument("id")
     stp.set_defaults(fn=lambda a: (stop_job(load_job(a.id)), print("stop requested"), 0)[2])

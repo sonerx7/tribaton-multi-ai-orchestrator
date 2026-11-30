@@ -70,6 +70,9 @@ tribaton run <name> --tier <light|medium|heavy> [--kind K] --brief <file> [--min
 - It blocks until the worker ends and prints one JSON line: `id`, `status`, `worker`, `model`, `seconds`, `tokens`, `out`.
 - No quota or not signed in: tribaton cools that worker down 30 min and the next candidate takes the job by itself.
   `status: failed` with "no worker available" means all three are out: do the job yourself and say so.
+- Jobs started detached (`tribaton retry`, `tribaton race`, or a run you backgrounded yourself) do not notify you
+  when they end: start `tribaton wait <id> [<id> ...]` (or `--group <race group>`) in the background right after;
+  it prints one line per job when all have ended.
 - The limit is hard: the worker is killed 90 s after `--minutes`. Split a job that needs more than 30.
 - While it runs, do other work. Check files on disk, not transcripts. Tell the user one line at start and end.
 
