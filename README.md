@@ -277,8 +277,8 @@ Each tier also sets the effort and the subagents' model, so light work never run
 | Tier | Claude | Codex | Gemini | Subagents (Claude) | Time limit |
 | --- | --- | --- | --- | --- | --- |
 | `light` | Haiku, effort low | - | Flash medium | Haiku | 10 min |
-| `medium` | Sonnet, effort medium | Sol, effort medium | Hydrogen high | Haiku | 20 min |
-| `heavy` | Opus, effort high | Sol, effort high | Neon / Hydrogen xhigh | Sonnet | 30 min |
+| `medium` | Sonnet, effort medium | default model, effort medium | Hydrogen high | Haiku | 20 min |
+| `heavy` | Opus, effort high | default model, effort high | Neon / Hydrogen xhigh | Sonnet | 30 min |
 
 `--effort low|medium|high|xhigh|max` overrides the level for one job. Codex and Gemini cannot be told which model
 their own subagents use; the brief asks them to use their cheapest one.
@@ -289,6 +289,7 @@ their own subagents use; the brief asks them to use their cheapest one.
 | `research`, `docs`, `bulk` | Gemini |
 | `review`, `design` | Claude |
 
+- Codex runs on your account's default model; put a model id in its `"model"` field to pin one.
 - Gemini models are regex lists (`neon-high$|neon|hydrogen-high$`) matched against `agy models`.
 - A Claude worker spends the same quota as a Claude lead, so it is the last fallback in every tier.
 - Turn an AI off: `"enabled": {"codex": false}`.

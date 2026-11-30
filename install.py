@@ -52,8 +52,21 @@ def upsert_block(path: Path, block: str | None, dry: bool) -> str:
     return "removed" if block is None else "written"
 
 
+CLI_NAMES = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini", "agy"]}
+
+
+def present(name: str) -> bool:
+    """Is this AI installed here: its CLI on PATH, or its home folder (~/.claude, ~/.codex, ~/.gemini) exists?"""
+    import shutil
+    home = TARGETS[name][1]
+    home = home.parent.parent if name == "claude" else home.parent
+    return any(shutil.which(c) for c in CLI_NAMES[name]) or home.exists()
+
+
 def adapter(name: str, remove: bool, dry: bool) -> str:
     src, dst, is_block = TARGETS[name]
+    if not remove and not present(name):
+        return "skipped (not installed here)"
     if is_block:
         return upsert_block(dst, None if remove else render(src), dry)
     if remove:
@@ -61,9 +74,12 @@ def adapter(name: str, remove: bool, dry: bool) -> str:
             dst.unlink()
             dst.parent.rmdir() if not any(dst.parent.iterdir()) else None
         return "removed"
+    text = render(src)
+    if dst.exists() and dst.read_text(encoding="utf-8") == text:
+        return "unchanged"
     if not dry:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(render(src), encoding="utf-8")
+        dst.write_text(text, encoding="utf-8")
     return "written"
 
 

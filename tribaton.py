@@ -31,7 +31,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -47,7 +47,8 @@ LABELS = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
 FINAL = {"done", "failed", "killed", "verified", "rejected"}
 # A start failure with one of these words means "no quota / not signed in": cool the worker down, try the next one.
 QUOTA_RE = re.compile(r"quota|rate.?limit|\b429\b|exhaust|usage limit|not logged in|login required|unauthori[sz]ed"
-                      r"|sign.?in|credit balance|resource_exhausted", re.I)
+                      r"|sign.?in|credit balance|resource_exhausted"
+                      r"|model\W.{0,40}(not found|does not exist|not available|unavailable|not supported)", re.I)
 GIT_WRITES = ("add", "commit", "push", "tag", "checkout", "reset", "stash", "mv", "rm", "clean", "restore",
               "rebase", "merge")
 

@@ -1,5 +1,5 @@
 {
-  "_doc": "Which worker takes a job. Each tier lists candidates in order; the first available one runs, the next takes over when it cannot start (no quota, not signed in). 'kind' moves its preferred worker to the front. Edit freely; 'tribaton pick' shows the result. lean_workers: start workers without the user's instructions, plugins, hooks and MCP servers (far fewer tokens, no plugin clashes). auto_route: a model that fails most of its last runs (5+) moves to the back of its tier. effort: the worker's thinking level (Claude: low..max; Codex: low/medium/high; Gemini: part of the model name). subagent_model: the cheaper model a Claude worker's subagents use. tier_minutes: default time limit per tier.",
+  "_doc": "Which worker takes a job. Each tier lists candidates in order; the first available one runs, the next takes over when it cannot start (no quota, not signed in). 'kind' moves its preferred worker to the front. Edit freely; 'tribaton pick' shows the result. lean_workers: start workers without the user's instructions, plugins, hooks and MCP servers (far fewer tokens, no plugin clashes). auto_route: a model that fails most of its last runs (5+) moves to the back of its tier. effort: the worker's thinking level (Claude: low..max; Codex: low/medium/high; Gemini: part of the model name). subagent_model: the cheaper model a Claude worker's subagents use. tier_minutes: default time limit per tier. Codex model empty = the account's default model; set one (e.g. your preferred model id) to pin it.",
   "lead": {
     "name": "claude",
     "model": "opus"
@@ -46,7 +46,7 @@
       },
       {
         "worker": "codex",
-        "model": "gpt-6.2-sol",
+        "model": "",
         "effort": "medium"
       },
       {
@@ -59,7 +59,7 @@
     "heavy": [
       {
         "worker": "codex",
-        "model": "gpt-6.2-sol",
+        "model": "",
         "effort": "high"
       },
       {
