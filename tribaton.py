@@ -192,8 +192,13 @@ def sessions(jobs: list) -> list:
     for sid, r in rows.items():  # the lead's own phase (`tribaton step`), shown even when it sends no jobs
         n = named.get(sid) or {}
         r["step"], r["step_t"], r["steps"] = n.get("step", ""), n.get("step_t"), n.get("steps", [])
-        if r["step_t"] and r["step_t"] > (r.get("last") or ""):
-            r["last"] = r["step_t"]
+        # live activity of the lead itself, from the Claude Code hook (`tribaton hook`)
+        for k in ("busy", "doing", "doing_t", "task", "task_t", "activity"):
+            r[k] = n.get(k)
+        r["title"] = r.get("title") or n.get("title") or r.get("project", "")
+        for stamp in (r["step_t"], r["doing_t"]):
+            if stamp and stamp > (r.get("last") or ""):
+                r["last"] = stamp
     return sorted(rows.values(), key=lambda r: r.get("last") or "", reverse=True)
 
 
@@ -1106,6 +1111,52 @@ def cmd_step(a) -> int:
     return 0
 
 
+HOOK_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "Agent", "Task", "WebFetch", "WebSearch"}
+
+
+def cmd_hook(a) -> int:
+    """Claude Code hook: the lead's own work shows up live in the window, with no AI tokens spent.
+    Reads the hook's JSON on stdin; always exits 0 and prints nothing, so it can never disturb the chat.
+    Only actions that change things are recorded (edits, commands, helpers); reads and searches are skipped, and a
+    repeat of the same action within a minute only refreshes its time."""
+    try:
+        d = json.loads(sys.stdin.read() or "{}")
+        sid = str(d.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")[:80]
+        name = d.get("hook_event_name", "")
+        if not sid:
+            return 0
+        data = load_json(SESSIONS, {})
+        cwd = str(d.get("cwd") or Path.cwd())
+        row = data.setdefault(sid, {"title": "", "lead": "claude", "app": "VS Code" if os.environ.get("VSCODE_PID")
+                                    else "terminal", "cwd": cwd, "named": now()})
+        t = now()
+        if name == "UserPromptSubmit":
+            prompt = " ".join(str(d.get("prompt", "")).split())
+            row["title"] = row.get("title") or (prompt[:48] + ("..." if len(prompt) > 48 else "")) or Path(cwd).name
+            row.update(busy=True, task=prompt[:160], task_t=t, doing="Thinking about the request", doing_t=t)
+        elif name == "Stop":
+            row.update(busy=False, doing="Waiting for you", doing_t=t)
+        elif name == "PostToolUse" and d.get("tool_name") in HOOK_TOOLS:
+            text = tool_sentence(d.get("tool_name", ""), d.get("tool_input") or {})
+            if str(d.get("tool_input", {}).get("command", "")).lstrip().startswith(("tribaton", "python")) \
+                    and "tribaton" in str(d.get("tool_input", {}).get("command", "")):
+                return 0  # Tribaton's own commands already show up as jobs and steps
+            acts = row.setdefault("activity", [])
+            if acts and acts[-1]["text"] == text:
+                acts[-1]["t"] = t
+                acts[-1]["n"] = acts[-1].get("n", 1) + 1
+            else:
+                acts.append({"t": t, "text": text[:140]})
+            row["activity"] = acts[-30:]
+            row.update(busy=True, doing=text[:140], doing_t=t)
+        else:
+            return 0
+        save_json(SESSIONS, data)
+    except Exception:
+        pass  # a hook must never break the lead's chat
+    return 0
+
+
 def cmd_reset(a) -> int:
     data = load_json(WORKERS, {})
     for w in data.values():
@@ -1383,6 +1434,8 @@ def main(argv=None) -> int:
     se.add_argument("--parallel", type=int, help="tribaton jobs this worker may run at once")
     se.set_defaults(fn=cmd_settings)
     sub.add_parser("reset", help="clear worker cooldowns").set_defaults(fn=cmd_reset)
+    hk = sub.add_parser("hook", help=argparse.SUPPRESS)  # Claude Code hook entry (stdin JSON)
+    hk.set_defaults(fn=cmd_hook)
     sp = sub.add_parser("step", help="the lead's current phase, shown on its chat: tribaton step planning wave 2")
     sp.add_argument("text", nargs="+")
     sp.set_defaults(fn=cmd_step)

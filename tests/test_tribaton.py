@@ -73,6 +73,25 @@ class Parsing(unittest.TestCase):
 
 
 class Install(unittest.TestCase):
+    def test_claude_hooks_merge_and_remove_keep_user_hooks(self):
+        home = Path(tempfile.mkdtemp())
+        (home / ".claude").mkdir()
+        cfg = home / ".claude" / "settings.json"
+        mine = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}]},
+                "model": "opus"}
+        cfg.write_text(json.dumps(mine), encoding="utf-8")
+        old_h, old_t = install.H, install.TARGETS
+        install.H = home
+        install.TARGETS = {**old_t, "claude": (old_t["claude"][0], home / ".claude/skills/tribaton/SKILL.md", False)}
+        try:
+            self.assertTrue(install.claude_hooks(False, False).startswith("added"))
+            self.assertEqual(install.claude_hooks(False, False), "unchanged")
+            self.assertIn("Stop", json.loads(cfg.read_text(encoding="utf-8"))["hooks"])
+            install.claude_hooks(True, False)
+            self.assertEqual(json.loads(cfg.read_text(encoding="utf-8")), mine)
+        finally:
+            install.H, install.TARGETS = old_h, old_t
+
     def test_block_insert_replace_remove_keeps_user_text(self):
         f = Path(tempfile.mkdtemp()) / "AGENTS.md"
         f.write_text("# mine\n", encoding="utf-8")

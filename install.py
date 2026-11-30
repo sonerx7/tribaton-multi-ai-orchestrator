@@ -14,6 +14,7 @@ Adapters (each is a thin pointer to docs/LEAD.md in this folder):
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -59,7 +60,7 @@ def present(name: str) -> bool:
     """Is this AI installed here: its CLI on PATH, or its home folder (~/.claude, ~/.codex, ~/.gemini) exists?"""
     import shutil
     home = TARGETS[name][1]
-    home = home.parent.parent if name == "claude" else home.parent
+    home = home.parents[2] if name == "claude" else home.parent  # ~/.claude, ~/.codex, ~/.gemini
     return any(shutil.which(c) for c in CLI_NAMES[name]) or home.exists()
 
 
@@ -157,6 +158,49 @@ def check_global_rules(allow: set, dry: bool) -> list:
     return found
 
 
+HOOK_EVENTS = {"UserPromptSubmit": "", "Stop": "",
+               "PostToolUse": "Edit|MultiEdit|Write|NotebookEdit|Bash|Agent|Task|WebFetch|WebSearch"}
+
+
+def claude_hooks(remove: bool, dry: bool) -> str:
+    """Add (or remove) the hooks that show the Claude lead's own work in the window. Merged into
+    ~/.claude/settings.json next to the user's own hooks, which are never touched; a backup is kept."""
+    path = H / ".claude" / "settings.json"
+    if not present("claude"):
+        return "skipped (Claude Code not installed here)"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except ValueError:
+        return f"skipped: {path} is not valid JSON, left as it is"
+    cmd = f'"{sys.executable}" "{(ROOT / "tribaton.py").as_posix()}" hook'
+    hooks = data.setdefault("hooks", {})
+    before = json.dumps(hooks, sort_keys=True)
+    for event, matcher in HOOK_EVENTS.items():
+        groups = [g for g in hooks.get(event, []) if not any("tribaton.py" in h.get("command", "") and
+                                                             h.get("command", "").endswith(" hook")
+                                                             for h in g.get("hooks", []))]
+        if not remove:
+            entry = {"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}
+            if matcher:
+                entry = {"matcher": matcher, **entry}
+            groups.append(entry)
+        if groups:
+            hooks[event] = groups
+        else:
+            hooks.pop(event, None)
+    if not hooks:
+        data.pop("hooks", None)
+    if json.dumps(data.get("hooks", {}), sort_keys=True) == before:
+        return "unchanged"
+    if not dry:
+        if path.exists():
+            (path.parent / "settings.json.tribaton-backup").write_text(path.read_text(encoding="utf-8"),
+                                                                       encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return "removed" if remove else "added (backup: settings.json.tribaton-backup)"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--only", default="claude,codex,gemini")
@@ -179,6 +223,8 @@ def main() -> int:
     print("  PATH   ", path_entry(a.uninstall, a.dry_run))
     for n in names:
         print(f"  {n:7}  {adapter(n, a.uninstall, a.dry_run):9} {TARGETS[n][1]}")
+    if "claude" in names:
+        print(f"  hooks    {claude_hooks(a.uninstall, a.dry_run)}  (the Claude lead's own work, live in the window)")
     if not a.uninstall and not a.dry_run:
         print("\nWhich AIs can work right now:")
         subprocess.run([sys.executable, str(ROOT / "tribaton.py"), "doctor"])

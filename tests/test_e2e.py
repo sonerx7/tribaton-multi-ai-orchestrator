@@ -139,6 +139,22 @@ class E2E(unittest.TestCase):
         self.assertEqual(self.job("t-e2")["status"], "done")
         p1.wait(timeout=30)
 
+    def test_hook_records_the_leads_own_work(self):
+        def hook(payload):
+            return subprocess.run([sys.executable, str(ROOT / "tribaton.py"), "hook"], input=json.dumps(payload),
+                                  env=self.env, capture_output=True, text=True, timeout=30)
+        hook({"session_id": "c1", "hook_event_name": "UserPromptSubmit", "prompt": "fix the parser", "cwd": "x"})
+        for _ in range(2):
+            hook({"session_id": "c1", "hook_event_name": "PostToolUse", "tool_name": "Edit",
+                  "tool_input": {"file_path": "src/parser.py"}})
+        hook({"session_id": "c1", "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {}})
+        p = subprocess.run([sys.executable, str(ROOT / "tribaton.py"), "hook"], input="not json", env=self.env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual((p.returncode, p.stdout), (0, ""))  # a hook never breaks or talks into the chat
+        row = json.loads((self.home / "sessions.json").read_text(encoding="utf-8"))["c1"]
+        self.assertEqual((row["title"], row["doing"], row["busy"]), ("fix the parser", "Editing parser.py", True))
+        self.assertEqual(row["activity"], [{"t": row["activity"][0]["t"], "text": "Editing parser.py", "n": 2}])
+
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
         p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)

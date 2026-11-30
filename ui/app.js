@@ -95,7 +95,7 @@ const Demo = {
   },
   init() {
     const t = Date.now(), iso = ms => new Date(ms).toISOString().slice(0, 19) + "Z";
-    this.iso = iso;
+    this.iso = iso; this.t0b = t;
     const at = s => iso(t - s * 1000);
     const j = (id, name, sess, tier, worker, model, status, ago, secs, summary, x) => Object.assign({ id, name, project: sess === "s2" ? "shop-api" : "tribaton", session: sess, tier, kind: "work", worker, model, status,
       after: [], group: "", created: at(ago + 5), started: status === "queued" ? null : at(ago), ended: ["running", "queued"].includes(status) ? null : at(ago - secs), seconds: secs, minutes: TIER_LIMIT[tier] / 60,
@@ -116,7 +116,7 @@ const Demo = {
       j("f3", "lint-pass", "s2", "light", "gemini", "gemini-3.8-flash", "rejected", 1500, 30, "Changed files it was not asked to touch.", { verify_note: "Sent back: touched unrelated files." }),
       j("f4", "bench-core", "s2", "medium", "codex", "gpt-sol-medium", "failed", 1900, 300, "Could not start the benchmark: the editor was closed."),
       j("f5", "old-probe", "s1", "light", "claude", "haiku", "killed", 2400, 30, "Stopped by the lead, no longer needed.")];
-    this.meta = { s1: { title: "Router refactor", lead: "claude", app: "VS Code", project: "tribaton", ago: 20, step: "Checking the router tests from Claude", steps: [[30, "Checking the router tests from Claude"], [250, "Moved the tests job to Claude (Gemini out of quota)"], [400, "Split the refactor into three jobs"], [900, "Read the router code"]] }, s2: { title: "Shop API crash", lead: "codex", app: "VS Code", project: "shop-api", ago: 420 }, s3: { title: "Docs clean-up", lead: "gemini", app: "Terminal", project: "tribaton", ago: 90, step: "Waiting for the link fixes", steps: [[90, "Waiting for the link fixes"]] } };
+    this.meta = { s1: { title: "Router refactor", lead: "claude", app: "VS Code", project: "tribaton", ago: 20, busy: true, doing: "Running: python -m unittest tests.test_router", doingAgo: 12, task: "Split the router refactor into parts and get every test green", activity: [[12, "Running: python -m unittest tests.test_router"], [40, "Editing src/router/select.py", 3], [95, "Reading src/router/route.py"], [130, "Starting a helper: check the old routing rules"], [250, "Gemini ran out of quota, moving write-tests to Claude"], [300, "Thinking about how to split the work"], [420, "Searching for select_worker in src/"], [500, "Reading the request"]], step: "Checking the router tests from Claude", steps: [[30, "Checking the router tests from Claude"], [250, "Moved the tests job to Claude (Gemini out of quota)"], [400, "Split the refactor into three jobs"], [900, "Read the router code"]] }, s2: { title: "Shop API crash", lead: "codex", app: "VS Code", project: "shop-api", ago: 420 }, s3: { title: "Docs clean-up", lead: "gemini", app: "Terminal", project: "tribaton", ago: 90, step: "Waiting for the link fixes", steps: [[90, "Waiting for the link fixes"]] } };
     jobs.forEach(x => { const m = this.meta[x.session]; x.session_lead = m.lead; x.session_app = m.app; });
     const ev = (s, job, kind, text) => ({ t: at(s), job, kind, text });
     this.data = { now: iso(t), version: "demo", lead: { name: "claude", model: "opus" },
@@ -146,7 +146,7 @@ const Demo = {
       if (/story=1/.test(location.search)) this.story(d);
       d.sessions = Object.keys(this.meta).map(id => { const m = this.meta[id], js = d.jobs.filter(x => x.session === id);
         return { id, title: m.title, lead: m.lead, app: m.app, project: m.project, first: this.iso(Date.now() - 3600000), last: this.iso(Date.now() - m.ago * 1000), jobs: js.length,
-          running: js.filter(x => x.status === "running").length, step: m.step || "", step_t: m.steps ? this.iso(Date.now() - m.steps[0][0] * 1000) : null, steps: (m.steps || []).map(([a, t]) => ({ t: this.iso(Date.now() - a * 1000), text: t })), queued: js.filter(x => x.status === "queued").length, failed: js.filter(x => x.status === "failed").length }; });
+          running: js.filter(x => x.status === "running").length, step: m.step || "", busy: !!m.busy, doing: m.doing || "", doing_t: m.doing ? this.iso(this.t0b - m.doingAgo * 1000) : null, task: m.task || "", activity: (m.activity || []).map(([a, t, n]) => ({ t: this.iso(this.t0b - a * 1000), text: t, n })), step_t: m.steps ? this.iso(Date.now() - m.steps[0][0] * 1000) : null, steps: (m.steps || []).map(([a, t]) => ({ t: this.iso(Date.now() - a * 1000), text: t })), queued: js.filter(x => x.status === "queued").length, failed: js.filter(x => x.status === "failed").length }; });
       return d;
     }
     if (p === "/api/stats") return this.stats;
@@ -307,7 +307,7 @@ function setSession(id) { S.session = id; S.sideOpen = false; try { localStorage
 function renderSide() {
   const side = $("side"), ss = sessionsAll();
   if (S.session && ss.length && !ss.some(x => x.id === S.session)) S.session = "";
-  const sig = JSON.stringify([LANG, S.session, ss.map(x => [x.id, x.title, x.running, x.queued, x.failed, x.step, ago(x.step_t || x.last)])]);
+  const sig = JSON.stringify([LANG, S.session, ss.map(x => [x.id, x.title, x.running, x.queued, x.failed, x.step, x.doing, isBusy(x), ago(x.doing_t || x.step_t || x.last)])]);
   if (side.dataset.sig === sig) return; side.dataset.sig = sig; side.textContent = "";
   side.appendChild(h("div", "shead", T("chats")));
   const all = jobsAll(), run = all.filter(j => j.status === "running").length;
@@ -321,10 +321,10 @@ function renderSide() {
   side.appendChild(item("", "var(--ink)", T("allChats"), T("allChatsSub"), run ? T("runningN", run) : ""));
   side.appendChild(h("div", "ssep"));
   ss.slice().sort((a, b) => String(b.last).localeCompare(String(a.last))).forEach(x => {
-    const solo = !x.jobs && fresh(x.step_t || x.last, 30);
+    const solo = !x.jobs && (isBusy(x) || fresh(x.step_t || x.last, 30));
     const badge = x.running ? T("runningN", x.running) : x.queued ? T("waitingN", x.queued) : solo ? T("soloSide") : "";
     const tip = [x.title, x.project, wname(x.lead), x.app].filter(Boolean).join(" · ") + (x.failed ? " · " + T("problemsN", x.failed) : "");
-    const row = item(x.id, COL[x.lead] || "var(--mute)", sessTitle(x), (x.step ? [cut(x.step, 60), ago(x.step_t || x.last)] : [x.app, ago(x.last)]).filter(Boolean).join(" · "), badge, tip); if (solo && !x.running && !x.queued) row.classList.add("solo-s"); side.appendChild(row);
+    const row = item(x.id, COL[x.lead] || "var(--mute)", sessTitle(x), (x.doing ? [cut(x.doing, 60), ago(x.doing_t)] : x.step ? [cut(x.step, 60), ago(x.step_t || x.last)] : [x.app, ago(x.last)]).filter(Boolean).join(" · "), badge, tip); if (solo && !x.running && !x.queued) row.classList.add("solo-s"); if (isBusy(x)) row.classList.add("busy"); side.appendChild(row);
   });
   if (!ss.length) side.appendChild(h("p", "smute", T("noChats")));
 }
@@ -403,6 +403,7 @@ function renderFlow(force) {
       card.append(h("div", "aih", null, [avatar(w.id, true), h("div", "", null, [h("b", "", w.label || w.id), h("span", "stw", null, [h("i", "sd"), h("span", "swt")])])]), h("div", "aib"), h("div", "aif"));
       lanes.appendChild(card);
     });
+    stage.appendChild(h("div", "lbl wcap", T("workers")));
     stage.appendChild(lanes);
     stage.appendChild(h("div", "next", null, [h("span", "lbl", T("upNext"))]));
     stage.appendChild(h("div", "tray", null, [h("div", "lbl", T("finished")), h("div", "tlist")]));
@@ -428,7 +429,9 @@ function updateFlow(stage) {
   if (sr != null) today.appendChild(h("span", "", T("successP", Math.round(sr * (sr <= 1 ? 100 : 1)) + "%")));
   // a chat that works without handing out jobs
   const solo = stage.querySelector(".solo"), ses = S.session && sessionsAll().find(x => x.id === S.session);
-  const soloOn = !run.length && !queued.length && (!!ses && !jobs.length || !jobsAll().length);
+  // never say "all quiet" while a lead is busy: the Lead card already shows its live work
+  const leadBusy = ses ? !!ses.busy : sessionsAll().some(x => x.busy);
+  const soloOn = !leadBusy && !run.length && !queued.length && (!!ses && !jobs.length || !jobsAll().length);
   solo.style.display = soloOn ? "" : "none";
   if (soloOn) {
     solo.textContent = "";
@@ -438,7 +441,7 @@ function updateFlow(stage) {
   workersAll().forEach(w => {
     const card = stage.querySelector('.aic[data-w="' + w.id + '"]'); if (!card) return;
     const mine = run.filter(j => j.worker === w.id), st = workerState(w, mine.length);
-    card.className = "aic " + st.k; card.querySelector(".swt").textContent = st.t;
+    card.className = "aic " + st.k; card.querySelector(".swt").textContent = st.k === "free" && w.id === ln && isBusy(leadChat()) ? T("notWorker") : st.t;
     const foot = card.querySelector(".aif"), sig = JSON.stringify([LANG, st.k, w.reason, w.cooldown_until, mine.length, jobs.filter(j => j.worker === w.id).map(j => j.id + j.status)]);
     if (foot.dataset.sig === sig) return; foot.dataset.sig = sig; foot.textContent = "";
     if (mine.length) return;
@@ -505,17 +508,44 @@ function updateFlow(stage) {
 }
 // what the lead itself is doing: the chat's current step and its recent milestones
 const fresh = (iso, min) => iso && (nowMs() - Date.parse(iso)) / 60000 < min;
+// the lead's own work (Claude Code hook): busy, doing, task, activity; older servers only send step/steps
+const isBusy = x => !!x && (x.busy || (x.doing && fresh(x.doing_t, 10)));
+const busyChats = () => sessionsAll().filter(isBusy).sort((a, b) => String(b.doing_t).localeCompare(String(a.doing_t)));
+const leadChat = () => S.session ? sessionsAll().find(x => x.id === S.session) : busyChats()[0];
+function activityList(x, max, newestTop, seen) {
+  const ol = h("ol", "lact"), items = (x.activity && x.activity.length ? x.activity : (x.steps || [])).slice().sort((a, b) => String(a.t).localeCompare(String(b.t))).slice(-max);
+  if (newestTop) items.reverse();
+  items.forEach(it => {
+    const k = it.t + it.text, li = h("li", seen && !seen[k] && seen._init ? "new" : "", null, [h("span", "fi", null, [icon(lineKind(it.text || ""))]), richText(cut(it.text || "", 160)), it.n > 1 ? h("span", "rep", "\u00d7" + it.n) : null, h("time", "", ago(it.t))]);
+    if (seen) seen[k] = 1; ol.appendChild(li);
+  });
+  if (seen) seen._init = 1;
+  return ol;
+}
 function leadSteps(box) {
-  const ss = sessionsAll(), ses = S.session && ss.find(x => x.id === S.session);
-  const sig = JSON.stringify([LANG, S.session, ses ? [ses.step, ses.step_t, ses.steps] : ss.map(x => [x.id, x.step, x.step_t]), Math.floor(nowMs() / 60000)]);
+  const ss = sessionsAll(), ses = S.session && ss.find(x => x.id === S.session), busy = busyChats();
+  const sig = JSON.stringify([LANG, S.session, ses ? [ses.busy, ses.doing, ses.task, ses.activity, ses.step, ses.steps] : ss.map(x => [x.id, x.busy, x.doing, x.step]), Math.floor(nowMs() / 10000)]);
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.textContent = "";
-  const line = (live, text, meta, title) => { const r = h("div", "lstep" + (live ? " live" : ""), null, [h("i", "pdot"), title ? h("b", "", title) : null, h("span", "lt", text), h("time", "", meta)]); return r; };
-  if (ses) {
+  const card = box.closest(".lead");
+  const line = (live, text, meta, title, onclick) => { const r = h(onclick ? "button" : "div", "lstep" + (live ? " live" : ""), null, [h("i", "pdot"), title ? h("b", "", title) : null, h("span", "lt", text), h("time", "", meta)]); if (onclick) { r.type = "button"; r.onclick = onclick; } return r; };
+  let hero = false;
+  if (ses && (ses.doing || ses.task || (ses.activity || []).length)) {
+    hero = true;
+    box.appendChild(h("div", "lchat", sessTitle(ses)));
+    if (ses.task) box.appendChild(h("div", "ltask", "\u201c" + ses.task + "\u201d"));
+    if (ses.doing) box.appendChild(line(isBusy(ses), ses.doing, ago(ses.doing_t), T("leadNow")));
+    F.seen = F.seen && F.seen._id === ses.id ? F.seen : { _id: ses.id };
+    box.appendChild(activityList(Object.assign({}, ses, { activity: (ses.activity || []).filter(x => x.text !== ses.doing) }), 6, true, F.seen));
+  } else if (ses) {
     if (ses.step) box.appendChild(line(fresh(ses.step_t, 10), ses.step, ago(ses.step_t), T("leadNow")));
     const past = (ses.steps || []).slice().sort((a, b) => String(b.t).localeCompare(String(a.t))).filter(x => x.text !== ses.step).slice(0, 5);
     if (past.length) { const ol = h("ol", "lpast"); past.forEach(x => ol.appendChild(h("li", "", null, [h("span", "lt", x.text), h("time", "", hhmm(x.t))]))); box.appendChild(ol); }
-  } else ss.filter(x => x.step && fresh(x.step_t || x.last, 30)).sort((a, b) => String(b.step_t).localeCompare(String(a.step_t))).slice(0, 5)
-    .forEach(x => box.appendChild(line(fresh(x.step_t, 10), x.step, ago(x.step_t), sessTitle(x))));
+  } else {
+    const rows = busy.length ? busy : ss.filter(x => x.step && fresh(x.step_t || x.last, 30));
+    hero = busy.length > 0;
+    rows.slice(0, 5).forEach(x => box.appendChild(line(isBusy(x) || fresh(x.step_t, 10), x.doing || x.step, ago(x.doing_t || x.step_t), sessTitle(x), () => setSession(x.id))));
+  }
+  card.classList.toggle("hero", hero);
   box.style.display = box.firstChild ? "" : "none";
 }
 function slide(e, dx, dy) {
@@ -592,9 +622,19 @@ function drawWires() {
 // ---------- live view ----------
 function renderLive() {
   const root = $("v-live"), jobs = jobsOf();
-  const sig = JSON.stringify([LANG, S.session, S.project, S.reject, workersAll().map(w => [w.id, w.available, w.cooldown_until]), jobs.map(j => [j.id, j.status, j.worker, !!(S.logs[j.id] || {}).got])]);
+  const lc = leadChat();
+  const sig = JSON.stringify([LANG, lc && [lc.id, lc.doing, lc.task, lc.activity], S.session, S.project, S.reject, workersAll().map(w => [w.id, w.available, w.cooldown_until]), jobs.map(j => [j.id, j.status, j.worker, !!(S.logs[j.id] || {}).got])]);
   if (S.sig.live === sig) { stickFeeds(); return; }
   S.sig.live = sig; root.textContent = "";
+  if (lc && (lc.doing || (lc.activity || []).length)) {
+    const ln = (S.state.lead && S.state.lead.name) || "";
+    const lp = h("div", "panel leadp " + (isBusy(lc) ? "work" : "free"), null, [h("div", "aih", null, [avatar(ln, true), h("div", "", null, [h("b", "", T("leadOf", sessTitle(lc))), h("span", "stw", null, [h("i", "sd"), h("span", "", lc.doing ? lc.doing + " \u00b7 " + ago(lc.doing_t) : T("idle"))])])])]);
+    lp.style.setProperty("--c", wcol(ln));
+    if (lc.task) lp.appendChild(h("div", "ltask", "\u201c" + lc.task + "\u201d"));
+    lp.appendChild(activityList(lc, 30, false, null));
+    root.appendChild(lp);
+    root.appendChild(h("div", "lbl wcap", T("workers")));
+  }
   const grid = h("div", "grid");
   workersAll().forEach(w => {
     const mine = jobs.filter(j => j.worker === w.id), run = mine.filter(j => j.status === "running"), st = workerState(w, run.length);

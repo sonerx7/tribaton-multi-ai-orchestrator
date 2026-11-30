@@ -82,6 +82,9 @@ flowchart LR
 - **Speed modes and subagents** - `normal` (each worker alone), `fast` (workers split jobs with their own subagents
   and run more jobs at once), `auto` (each worker decides); per-AI subagent mode, subagent cap and parallel-job cap,
   from the CLI or the window's Settings tab.
+- **Watch the lead itself** - with Claude Code as the lead, three small hooks show its own work live (editing a
+  file, running tests, starting a helper) next to the jobs it hands out. No AI tokens: the hooks are plain local
+  commands that never write into the chat.
 - **Every chat, one window** - open four editor windows with four chats: each is its own session, all visible in one
   watch tower, each with its title, lead AI and live job counts.
 - **Lineage tree** - a git-graph of jobs per session: what waited on what, which retry replaced which, race groups,
@@ -148,6 +151,9 @@ The installer does exactly this and nothing else:
   | Codex | `~/.codex/AGENTS.md` | a `<!-- tribaton:begin -->` ... `<!-- tribaton:end -->` block; the rest of the file is kept |
   | Gemini CLI / Antigravity | `~/.gemini/GEMINI.md` | the same marked block |
 
+- Adds three Claude Code hooks (`UserPromptSubmit`, `PostToolUse`, `Stop`) to `~/.claude/settings.json`, next to
+  your own hooks, which are left untouched; a backup is kept as `settings.json.tribaton-backup`. `--uninstall`
+  removes them.
 - Runs `tribaton doctor` to show which AIs can work right now.
 
 Options: `--only claude,codex`, `--dry-run`, `--allow codex,gemini`, `--uninstall` (removes adapters and the PATH

@@ -38,6 +38,7 @@ const I18N = {
     today:"Today", todayJobs:"{0} jobs", keptOff:"{0} tokens kept off the lead", successP:"{0} worked", todayN:"Today: {0} done · {1} tokens",
     showMore:"Show {0} more", showLess:"Show less", leadChecks:"The lead checks this. You can too:", leadNow:"Now", leadSteps:"Recent steps", leadIdle:"Waiting for your next message",
     tl_created:"Handed out", tl_retryOf:"retry of {0}", tl_waited:"Waited for {0}", tl_started:"{0} started", tl_moved:"Moved to {0}", tl_finished:"Finished", tl_took:"took {0}", tl_steps:"Steps",
+    workers:"Workers", notWorker:"Not used as a worker right now", leadOf:"Lead · {0}",
     langBtn:"TR"
   },
   tr: {
@@ -77,6 +78,7 @@ const I18N = {
     today:"Bugün", todayJobs:"{0} iş", keptOff:"liderden {0} token alındı", successP:"{0} başarılı", todayN:"Bugün: {0} iş · {1} token",
     showMore:"{0} tane daha göster", showLess:"Daha az göster", leadChecks:"Bunu lider kontrol eder. Sen de bakabilirsin:", leadNow:"Şimdi", leadSteps:"Son adımlar", leadIdle:"Sonraki mesajını bekliyor",
     tl_created:"İş verildi", tl_retryOf:"{0} işinin tekrarı", tl_waited:"Bekledi: {0}", tl_started:"{0} başladı", tl_moved:"{0} devraldı", tl_finished:"Bitti", tl_took:"{0} sürdü", tl_steps:"Adımlar",
+    workers:"İşçiler", notWorker:"Şu an işçi olarak kullanılmıyor", leadOf:"Lider · {0}",
     langBtn:"EN"
   }
 };

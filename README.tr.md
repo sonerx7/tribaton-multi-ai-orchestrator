@@ -48,6 +48,9 @@ Kurulum şunları yapar, başka bir şey yapmaz:
 
 - `tribaton` ve kısa adı `tb` komutlarını PATH'e ekler (Windows kullanıcı PATH'i veya `~/.local/bin` içinde link).
 - Her AI için kısa bir lead adapter yazar: `~/.claude/skills/tribaton/SKILL.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`. Codex ve Gemini dosyalarında yalnızca işaretli blok eklenir, dosyanın geri kalanı korunur.
+- Claude Code için üç küçük hook ekler (`~/.claude/settings.json`): liderin kendi çalışması (dosya düzenleme, test
+  çalıştırma, yardımcı başlatma) pencerede canlı görünür. Token harcamaz, sohbete hiçbir şey yazmaz. Sizin hook'larınıza
+  dokunulmaz, yedek alınır; `--uninstall` kaldırır.
 - `tribaton doctor` çalıştırır, hangi AI'ların şu an çalışabildiğini gösterir.
 
 Global kural kontrolü: Kurulum `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` ve `~/AGENTS.md` dosyalarında Tribaton ile çakışan kuralları arar. Örnek: "Codex'i yalnızca ben söylersem kullan". Bulduklarını dosya ve satır numarasıyla yazar. Böyle bir kuralla kısıtlanan AI, `~/.tribaton/routing.json` içinde kapatılır. Global dosyalarınız değiştirilmez.
