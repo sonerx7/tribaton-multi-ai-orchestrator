@@ -134,8 +134,7 @@ CONFLICTS = [
 def check_global_rules(allow: set, dry: bool) -> list:
     """Find rules in the user's global AI instructions that clash with tribaton; disable a limited AI unless allowed.
     Reads only rule files (never .env), changes nothing outside ~/.tribaton."""
-    import json
-    found, disable = [], set()
+    found, disable = [], {}
     for f in GLOBAL_RULES:
         if not f.exists():
             continue
@@ -146,15 +145,24 @@ def check_global_rules(allow: set, dry: bool) -> list:
                 if re.search(pat, line, re.I):
                     found.append(f"{f}:{no}: {line.strip()[:90]}\n      -> {advice}")
                     if ai and ai not in allow:
-                        disable.add(ai)
-    if disable and not dry:
-        user_cfg = Path(os.environ.get("TRIBATON_HOME") or H / ".tribaton") / "routing.json"
+                        # the reason the window shows, in plain words
+                        disable[ai] = f"off by your rule in {f.name} (line {no}): {line.strip().lstrip('-* ')[:70]}"
+    user_cfg = Path(os.environ.get("TRIBATON_HOME") or H / ".tribaton") / "routing.json"
+    if (disable or allow) and not dry:
         cfg = json.loads((user_cfg if user_cfg.exists() else ROOT / "config/routing.json").read_text(encoding="utf-8"))
-        for ai in disable:
+        why = cfg.setdefault("disabled_why", {})
+        for ai, reason in disable.items():
             cfg.setdefault("enabled", {})[ai] = False
+            why[ai] = reason
+        for ai in allow:  # --allow turns an AI back on that an earlier install switched off
+            if ai in why:
+                cfg.setdefault("enabled", {})[ai] = True
+                why.pop(ai)
+                found.append(f"{ai} turned back on (--allow)")
         user_cfg.parent.mkdir(parents=True, exist_ok=True)
-        user_cfg.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-        found.append(f"disabled {sorted(disable)} in {user_cfg}")
+        user_cfg.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        if disable:
+            found.append(f"disabled {sorted(disable)} in {user_cfg}")
     return found
 
 

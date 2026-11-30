@@ -31,7 +31,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -288,7 +288,8 @@ def probe() -> dict:
         out[wid]["checked"] = now()
         out[wid]["cooldown_until"] = (old.get(wid) or {}).get("cooldown_until")
         if not enabled.get(wid, True):
-            out[wid].update(available=False, reason="disabled in routing.json")
+            why = (config().get("disabled_why") or {}).get(wid) or "turned off in routing.json"
+            out[wid].update(available=False, reason=why)
     save_json(WORKERS, out)
     return out
 
@@ -746,8 +747,9 @@ def run_job(a) -> int:
                    subagent_model=c.get("subagent_model", ""))
         job.update(worker=c["worker"], model=c.get("model") or "default", status="running", started=now())
         job["tries"].append(f"{c['worker']}:{job['model']}")
-        hop = {"worker": c["worker"], "model": job["model"], "started": now(), "ended": None, "outcome": "running",
-               "note": ""}
+        hop = {"worker": c["worker"], "model": job["model"], "effort": c.get("effort", ""),
+               "subagent_model": c.get("subagent_model", "") if c.get("subagents") != "off" else "",
+               "started": now(), "ended": None, "outcome": "running", "note": ""}
         job.setdefault("hops", []).append(hop)
         save_job(job)
         event("start", f"{LABELS[c['worker']]} started ({job['model']}"
@@ -1132,6 +1134,10 @@ def cmd_hook(a) -> int:
         t = now()
         if name == "UserPromptSubmit":
             prompt = " ".join(str(d.get("prompt", "")).split())
+            if prompt.startswith("<"):  # a helper's hand-back or a system notice, not the user's request
+                row.update(busy=True, doing="Reading a helper's report", doing_t=now())
+                save_json(SESSIONS, data)
+                return 0
             row["title"] = row.get("title") or (prompt[:48] + ("..." if len(prompt) > 48 else "")) or Path(cwd).name
             row.update(busy=True, task=prompt[:160], task_t=t, doing="Thinking about the request", doing_t=t)
         elif name == "Stop":

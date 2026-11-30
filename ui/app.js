@@ -54,6 +54,13 @@ function ago(iso) {
   return sec < 60 ? T("justNow") : sec < 3600 ? T("agoM", Math.floor(sec / 60)) : sec < 86400 ? T("agoH", Math.floor(sec / 3600)) : T("agoD", Math.floor(sec / 86400));
 }
 function editing() { const a = document.activeElement; return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.closest("#main,#drawer")); }
+// "haiku · effort low · helpers on haiku": which model did the job, how hard it thought, what its helpers ran on
+function modelLine(j) {
+  const parts = [j.model && j.model !== "default" ? j.model : ""];
+  if (j.effort) parts.push(T("effortW") + " " + j.effort);
+  if (j.subagent_model && j.subagents && j.subagents !== "off") parts.push(T("helpersOn") + " " + j.subagent_model);
+  return parts.filter(Boolean).join(" · ");
+}
 // One entry per AI that touched the job. Uses job.hops; falls back to job.tries, then to the job itself.
 function hopsOf(j) {
   if (Array.isArray(j.hops) && j.hops.length) return j.hops;
@@ -450,7 +457,7 @@ function updateFlow(stage) {
     const last = mineAll[0];
     if (last) {
       const b = btn("lastj", null, () => openJob(last.id));
-      b.append(h("span", "lbl", T("lastJob")), h("b", "", last.name), h("span", "", cut(firstLine(last.summary) || stLabel(last.status), 90)), h("span", "mut", stLabel(last.status) + " · " + ago(last.ended || last.started)));
+      b.append(h("span", "lbl", T("lastJob")), h("b", "", last.name), h("span", "", cut(firstLine(last.summary) || stLabel(last.status), 90)), h("span", "mut", [stLabel(last.status), modelLine(last), ago(last.ended || last.started)].filter(Boolean).join(" · ")));
       foot.appendChild(b);
     }
     const tdw = mineAll.filter(j => isToday(j.ended || j.started));
@@ -577,7 +584,7 @@ function renderTray(stage) {
     const hp = hopsOf(j), path = hp.length > 1 ? hp.map(x => wname(x.worker)).join(" → ") : wname(j.worker);
     const mark = h("span", "mk " + stCls(j.status), null, [icon(j.status === "verified" ? "done" : j.status === "done" ? "wait" : j.status === "killed" ? "stop" : "err")]);
     const b = btn("ti", null, () => openJob(j.id)); b.dataset.id = j.id;
-    b.append(mark, h("span", "tt", null, [h("b", "", j.name), h("span", "", firstLine(j.summary) || stLabel(j.status))]), h("span", "tw", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), h("span", "", path + " · " + ago(j.ended || j.started))]));
+    b.append(mark, h("span", "tt", null, [h("b", "", j.name), h("span", "", firstLine(j.summary) || stLabel(j.status))]), h("span", "tw", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), h("span", "", [path, modelLine(j), ago(j.ended || j.started)].filter(Boolean).join(" · "))]));
     return b;
   };
   if (group) {
