@@ -1,31 +1,38 @@
 """Generate feature-*.html from one table. Run: python gen_features.py (then sh ../render.sh).
-Each card crops a real screenshot (docs/screenshots, 1x, 1400 wide), zooms it and marks numbered callouts.
+Each card crops a real screenshot (docs/screenshots, taken at 2x of a 1400 px wide window; coordinates are CSS px), zooms it and marks numbered callouts.
 Callout boxes are in SCREENSHOT pixels; the script maps them into the zoomed window."""
 import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 CARDS = {
   "feature-watch": dict(
-    kick="Watch", title="See every AI<br>at work, live",
-    text="One panel per AI: what it runs, how far along, and every step it takes.",
-    shot="watch.png", crop=(14, 118, 466, 462), scale=2.0, win=(600, 98), bar="tribaton · Watch",
-    marks=[((30, 165, 452, 232), "Job, model, time against its limit"),
-           ((30, 245, 452, 414), "The AI's live output, step by step"),
-           ((26, 424, 76, 450), "Stop it any time")]),
+    kick="Live", title="See what each AI<br>is doing, live",
+    text="One panel per AI. Every step reads like a sentence: reading, editing, running tests.",
+    shot="live.png", crop=(292, 82, 637, 546), scale=1.6, win=(600, 98), bar="tribaton · Live",
+    marks=[((311, 171, 618, 233), "The job, its size and its time"),
+           ((311, 239, 618, 495), "Each step in plain words"),
+           ((311, 511, 386, 543), "Stop it any time")]),
   "feature-tree": dict(
-    kick="Tree", title="Every job's<br>family tree",
-    text="Each chat gets a column. Follow retries, races and order at a glance.",
-    shot="tree.png", crop=(470, 150, 928, 405), scale=2.0, win=(600, 190), bar="tribaton · Tree",
-    marks=[((491, 204, 917, 269), "Race: two AIs, one question"),
-           ((496, 285, 915, 332), "Lead rejected the answer"),
-           ((480, 334, 915, 399), "Retry jumped to Claude")]),
+    kick="Flow", title="Who does what,<br>and where it moved",
+    text="The lead hands out jobs. When an AI runs out, the job moves on, and you see it.",
+    shot="flow.png", crop=(290, 80, 1372, 640), scale=0.88, win=(600, 120), bar="tribaton · Flow",
+    marks=[((1045, 486, 1348, 543), "Gemini ran out of quota"),
+           ((727, 577, 909, 601), "The job moved on by itself"),
+           ((312, 486, 615, 543), "Claude finishes it")]),
+  "feature-sessions": dict(
+    kick="Chats", title="Every chat<br>in one window",
+    text="Each chat that uses Tribaton gets a row. Pick one to focus, or watch them all.",
+    shot="flow.png", crop=(0, 54, 259, 335), scale=2.0, win=(700, 120), bar="tribaton · Chats",
+    marks=[((10, 95, 248, 149), "All chats at once"),
+           ((17, 173, 245, 216), "One row per chat"),
+           ((185, 185, 242, 204), "How many jobs are running")]),
   "feature-settings": dict(
     kick="Settings", title="Fast, Normal<br>or Auto",
-    text="Choose how hard each AI works: subagents on or off, jobs in parallel.",
-    shot="settings.png", crop=(10, 118, 520, 500), scale=1.8, win=(600, 100), bar="tribaton · Settings",
-    marks=[((14, 146, 463, 231), "Speed mode for all AIs"),
-           ((120, 290, 256, 322), "Subagents per AI"),
-           ((395, 290, 505, 322), "Parallel jobs per AI")]),
+    text="Choose how hard each AI works: helpers on or off, how many jobs at once.",
+    shot="settings.png", crop=(272, 66, 1380, 590), scale=0.86, win=(600, 150), bar="tribaton · Settings",
+    marks=[((292, 126, 1368, 239), "One switch for all AIs"),
+           ((457, 358, 597, 388), "Helpers per AI"),
+           ((735, 358, 823, 388), "Jobs at once per AI")]),
 }
 
 def card(name, c):

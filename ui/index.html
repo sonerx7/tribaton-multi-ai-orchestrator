@@ -6,28 +6,27 @@
 <link rel="stylesheet" href="style.css">
 </head><body>
 <header>
- <span class="word">tribaton</span>
- <span class="chip" id="lead"></span>
- <span id="mode"></span>
+ <button class="ibtn menu" id="sideTg" type="button" aria-controls="side"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+ <span class="brand"><img src="icon.svg" alt="" width="24" height="24"><span class="word">tribaton</span></span>
  <nav id="tabs"></nav>
  <span class="sp"></span>
- <button class="ibtn" id="bell" type="button">&#128276;</button>
+ <span id="mode"></span>
+ <button class="ibtn" id="bell" type="button"><svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a5 5 0 0 0-5 5v3l-1.5 2.5h13L15 11V8a5 5 0 0 0-5-5zM8 15.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
  <button class="ibtn" id="lang" type="button"></button>
- <span class="chip"><span class="dot" id="dot"></span><span id="upd">--</span></span>
+ <span class="livechip"><span class="dot" id="dot"></span><span id="upd">--</span></span>
 </header>
-<div id="sessions"><div id="schips"></div><select id="ssel"></select></div>
-<main id="main">
- <section id="v-watch" class="view"></section>
- <section id="v-tree" class="view"></section>
- <section id="v-board" class="view"><div id="graph"><svg id="svg"></svg></div></section>
- <section id="v-stats" class="view"></section>
- <section id="v-settings" class="view"></section>
-</main>
+<div id="body">
+ <aside id="side"></aside>
+ <div id="scrim"></div>
+ <main id="main">
+  <section id="v-live" class="view"></section>
+  <section id="v-flow" class="view"></section>
+  <section id="v-history" class="view"></section>
+  <section id="v-stats" class="view"></section>
+  <section id="v-settings" class="view"></section>
+ </main>
+</div>
 <aside id="drawer"></aside>
-<footer>
- <div class="bar"><label><span id="projLbl"></span> <select id="proj"></select></label><button class="ibtn" id="feedTg" type="button"></button><span class="sp"></span><span id="tot"></span></div>
- <div id="feed"></div>
-</footer>
 <script src="i18n.js"></script>
 <script src="app.js"></script>
 </body></html>

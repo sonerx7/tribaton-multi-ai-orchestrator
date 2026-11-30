@@ -1,15 +1,18 @@
 "use strict";
+// Tribaton watch window. Views: Live, Flow (hero), History, Stats, Settings. No libraries; all data text goes in via textContent.
 // ---------- constants & helpers ----------
 const COL = { claude: "var(--claude)", codex: "var(--codex)", gemini: "var(--gemini)" };
-const ST_COL = { queued: "--queued", running: "--running", done: "--done", verified: "--verified", failed: "--failed", killed: "--failed", rejected: "--rejected" };
 const FINAL = ["done", "failed", "killed", "verified", "rejected"];
+const PROBLEM = ["failed", "killed", "rejected"];
 const TIER_LIMIT = { light: 300, medium: 900, heavy: 1800 }; // seconds; fallback only, jobs carry their own `minutes`
-const NS = "http://www.w3.org/2000/svg", GRAPH_LIMIT = 12, NH = 58, GAP = 10, MAX_LINES = 400;
-const S = { state: null, stats: null, tab: "watch", project: "", selected: null, demo: false, offline: false, tOff: 0,
-  session: "", compact: false, feedOpen: false, settings: null, saveMsg: {}, logs: {}, terms: {}, reject: {}, prev: null, notif: false };
-
-const TABS = ["watch", "tree", "board", "stats", "settings"];
+const MAX_LINES = 300, TRAY_MAX = 8;
+const TABS = ["flow", "live", "history", "stats", "settings"];
+const OLD_TAB = { watch: "live", tree: "flow", board: "history" };
 const PRESETS = { normal: { subagents: "off", max_subagents: 0, max_parallel: 1 }, auto: { subagents: "auto", max_subagents: 3, max_parallel: 2 }, fast: { subagents: "on", max_subagents: 5, max_parallel: 3 } };
+const NS = "http://www.w3.org/2000/svg";
+const S = { state: null, stats: null, tab: "flow", project: "", session: "", selected: null, demo: false, offline: false, tOff: 0,
+  side: true, sideOpen: false, settings: null, saveMsg: {}, logs: {}, feeds: {}, reject: {}, prev: null, notif: false, sig: {},
+  hf: { st: "all", ai: "", q: "" }, dlog: {}, userAt: 0, trayAll: false };
 const $ = id => document.getElementById(id);
 function h(tag, cls, text, kids) {
   const e = document.createElement(tag);
@@ -18,89 +21,132 @@ function h(tag, cls, text, kids) {
   (kids || []).forEach(k => k && e.appendChild(k));
   return e;
 }
-function sv(tag, attrs, text) {
-  const e = document.createElementNS(NS, tag);
-  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
-  if (text != null) e.textContent = text;
-  return e;
-}
+function sv(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs || {}) e.setAttribute(k, attrs[k]); return e; }
+function btn(cls, text, fn, title) { const b = h("button", cls, text); b.type = "button"; if (fn) b.onclick = fn; if (title) b.title = title; return b; }
 const cut = (t, n) => { t = String(t == null ? "" : t); return t.length > n ? t.slice(0, Math.max(1, n - 1)) + "…" : t; };
 const fmtN = n => { n = n || 0; return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n); };
-const fmtT = sec => { sec = Math.max(0, Math.round(sec || 0)); return sec < 60 ? sec + "s" : sec < 3600 ? Math.floor(sec / 60) + "m" + String(sec % 60).padStart(2, "0") + "s" : Math.floor(sec / 3600) + "h" + String(Math.floor(sec % 3600 / 60)).padStart(2, "0") + "m"; };
+const fmtT = sec => { sec = Math.max(0, Math.round(sec || 0)); return sec < 3600 ? Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0") : Math.floor(sec / 3600) + "h " + String(Math.floor(sec % 3600 / 60)).padStart(2, "0") + "m"; };
 const nowMs = () => Date.now() + S.tOff;
+const whenTxt = iso => { const d = new Date(iso); if (isNaN(d)) return ""; const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); return d.toDateString() === new Date(nowMs()).toDateString() ? t : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " " + t; };
+const firstLine = t => String(t || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean)[0] || "";
+// log lines are plain sentences; drop raw JSON / tool noise and keep them short
+const cleanLine = l => { l = String(l || "").trim(); if (!l || /^[{\["]/.test(l) || /^AGY_|^\w+_ERROR:/.test(l)) return ""; return cut(l, 180); };
+const hhmm = iso => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 function elapsed(j) {
-  if (j.started) {
-    const e = j.ended ? Date.parse(j.ended) : nowMs(), v = (e - Date.parse(j.started)) / 1000;
-    if (isFinite(v)) return v;
-  }
+  if (j.started) { const e = j.ended ? Date.parse(j.ended) : nowMs(), v = (e - Date.parse(j.started)) / 1000; if (isFinite(v)) return v; }
   return j.seconds || 0;
 }
+const limitOf = j => j.minutes ? j.minutes * 60 : TIER_LIMIT[j.tier] || 900;
 const stLabel = s => T("st_" + s);
 const jobsAll = () => (S.state && S.state.jobs) || [];
 const jobsOf = () => jobsAll().filter(j => (!S.project || j.project === S.project) && (!S.session || j.session === S.session));
 const sessionsAll = () => (S.state && S.state.sessions) || [];
+const workersAll = () => (S.state && S.state.workers) || [];
 const jobById = id => jobsAll().find(j => j.id === id);
 const wcol = id => COL[id] || "var(--mute)";
-function editing() { const a = document.activeElement; return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.closest("#main,#drawer,#sessions")); }
+const wname = id => { const w = workersAll().find(x => x.id === id); return w ? (w.label || w.id) : (id ? id[0].toUpperCase() + id.slice(1) : "?"); };
+const tierTxt = j => I18N.en["tier_" + j.tier] ? T("tier_" + j.tier) : (j.tier || "");
+const ocKey = o => ({ "no quota": "noquota", "time limit": "time" })[o] || o || "running";
+const stCls = s => s === "verified" ? "ok" : s === "done" ? "chk" : PROBLEM.includes(s) ? "bad" : s === "running" ? "run" : "wait";
+function ago(iso) {
+  const sec = (nowMs() - Date.parse(iso)) / 1000;
+  if (!isFinite(sec)) return "";
+  return sec < 60 ? T("justNow") : sec < 3600 ? T("agoM", Math.floor(sec / 60)) : sec < 86400 ? T("agoH", Math.floor(sec / 3600)) : T("agoD", Math.floor(sec / 86400));
+}
+function editing() { const a = document.activeElement; return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.closest("#main,#drawer")); }
+// One entry per AI that touched the job. Uses job.hops; falls back to job.tries, then to the job itself.
+function hopsOf(j) {
+  if (Array.isArray(j.hops) && j.hops.length) return j.hops;
+  const tr = (j.tries || []).map(x => typeof x === "string" ? { worker: x.split(":")[0], model: x.split(":")[1] || "" } : { worker: x.worker, model: x.model || "", outcome: x.status });
+  const last = { worker: j.worker, model: j.model, outcome: j.status === "running" ? "running" : FINAL.includes(j.status) ? (j.status === "killed" ? "stopped" : PROBLEM.includes(j.status) && j.status !== "rejected" ? "failed" : "done") : "" };
+  if (!tr.length) return j.worker ? [last] : [];
+  if (tr[tr.length - 1].worker !== j.worker && j.worker) tr.push(last);
+  return tr.map((x, i) => Object.assign({}, x, { outcome: i === tr.length - 1 ? last.outcome : (x.outcome && x.outcome !== "done" ? x.outcome : "failed") }));
+}
+// tiny stroke icons (24-unit grid)
+const ICON = {
+  read: "M4 5h6a3 3 0 0 1 2 1 3 3 0 0 1 2-1h6v13h-6a2 2 0 0 0-2 1 2 2 0 0 0-2-1H4z M12 6v13",
+  edit: "M5 19l1-4L16 5l3 3L9 18z M14 7l3 3",
+  run: "M8 6l10 6-10 6z",
+  think: "M12 4a6 6 0 0 0-3 11v2h6v-2a6 6 0 0 0-3-11z M10 20h4",
+  done: "M5 12.5l4.5 4.5L19 7.5",
+  err: "M7 7l10 10M17 7L7 17",
+  help: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 13a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M3 19c0-3 2.5-5 5-5s5 2 5 5 M13 19c.3-2.2 1.6-4 3-4 2 0 4 1.8 4 4",
+  find: "M11 17a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M15.5 15.5L20 20",
+  wait: "M12 7v5l3 2 M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
+  stop: "M7 7h10v10H7z",
+  back: "M9 7L4 12l5 5 M4 12h11a5 5 0 0 1 0 10"
+};
+function icon(name, cls) {
+  const s = sv("svg", { viewBox: "0 0 24 24", class: "ic " + (cls || ""), "aria-hidden": "true" });
+  s.appendChild(sv("path", { d: ICON[name] || ICON.think }));
+  return s;
+}
+function avatar(id, big) { const a = h("span", "av" + (big ? " big" : ""), id ? wname(id)[0] : "?"); a.style.setProperty("--c", wcol(id)); return a; }
 
 // ---------- demo backend ----------
 const Demo = {
   data: null,
   pools: {
-    claude: ["> reading src/router/route.py", "> reading src/router/routes.yaml", "editing src/router/route.py", "editing src/router/select.py", "running tests: {n} passed", "> reading README.md", "editing README.md"],
-    gemini: ["> scanning docs/ (14 files)", "> checking links in docs/guide.md", "found stale link: docs/old.md", "> reading docs/api.md", "running tests: {n} passed"],
-    codex: [] // silent on purpose: shows the "reports at the end" state
+    w1: ["Reading tests/test_router.py", "Reading src/router/route.py", "Searching for select_worker in src/", "Editing tests/test_router.py", "Running: python -m unittest tests.test_router", "12 tests passed", "Editing tests/test_select.py", "Running: python -m unittest", "Thinking about the edge cases"],
+    w2: ["Reading db/schema.sql", "Comparing two table layouts", "Editing docs/schema.md", "Starting a helper: check the indexes", "Running: sqlite3 demo.db .schema", "Writing the recommendation"],
+    w3: ["Reading docs/guide.md", "Checking 42 links in docs/", "Found a broken link in docs/old.md", "Editing docs/guide.md", "Reading docs/api.md"],
+    w4: ["Reading db/schema.sql", "Thinking about which layout scales", "Editing notes/schema-b.md"]
   },
   init() {
-    const t = Date.now(), iso = ms => { const d = new Date(ms); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 19); };
+    const t = Date.now(), iso = ms => new Date(ms).toISOString().slice(0, 19) + "Z";
     this.iso = iso;
-    const j = (id, name, project, tier, worker, model, status, after, ago, secs, tok, summary, extra) => Object.assign({ id, name, project, tier, kind: "work", worker, model, status, after, group: "",
-      created: iso(t - ago * 1000 - 5000), started: status === "queued" ? null : iso(t - ago * 1000), ended: ["running", "queued"].includes(status) ? null : iso(t - (ago - secs) * 1000), seconds: secs, minutes: secs / 60,
-      tokens: { input: tok[0], output: tok[1], total: tok[0] + tok[1] }, summary, verify_note: "", warning: "", tries: [], retry_of: "", changed: [], subagents: "off", max_subagents: 0 }, extra || {});
+    const at = s => iso(t - s * 1000);
+    const j = (id, name, sess, tier, worker, model, status, ago, secs, summary, x) => Object.assign({ id, name, project: sess === "s2" ? "shop-api" : "tribaton", session: sess, tier, kind: "work", worker, model, status,
+      after: [], group: "", created: at(ago + 5), started: status === "queued" ? null : at(ago), ended: ["running", "queued"].includes(status) ? null : at(ago - secs), seconds: secs, minutes: TIER_LIMIT[tier] / 60,
+      tokens: { input: secs * 180, output: secs * 30, total: secs * 210 }, summary, verify_note: "", warning: "", tries: [], retry_of: "", changed: [], subagents: "off", max_subagents: 0 }, x || {});
     const jobs = [
-      j("j1", "audit-docs", "tribaton", "light", "gemini", "gemini-3.8-flash", "verified", [], 900, 42, [8200, 1900], "Checked 14 docs, found 3 stale links.", { verify_note: "Links confirmed." }),
-      j("j2", "refactor-router", "tribaton", "heavy", "claude", "sonnet", "running", ["j1"], 140, 0, [52000, 9800], "Splitting route.py into three modules.", { group: "race-a", subagents: "on", max_subagents: 5 }),
-      j("j3", "write-tests", "tribaton", "medium", "codex", "gpt-sol-medium", "running", ["j1"], 95, 0, [21000, 4400], "Adding unit tests for the router.", { group: "race-a" }),
-      j("j4", "bench-core", "studio", "medium", "gemini", "gemini-4-hydrogen", "running", [], 500, 0, [30100, 5200], "Running benchmarks."),
-      j("j5", "fix-crash", "studio", "heavy", "codex", "gpt-sol-high", "failed", ["j4"], 420, 75, [12000, 800], "Timed out waiting for the Unity editor.", { tries: [{ worker: "codex", status: "failed" }] }),
-      j("j6", "draft-readme", "tribaton", "light", "claude", "haiku", "queued", ["j2", "j3"], 0, 0, [0, 0], "Waits for refactor and tests.", { worker: "", model: "" }),
-      j("j7", "lint-pass", "studio", "light", "gemini", "gemini-3.8-flash", "rejected", [], 300, 20, [3000, 600], "Changed unrelated files.", { verify_note: "Rejected: touched unrelated files." }),
-      j("j8", "old-probe", "tribaton", "light", "claude", "haiku", "killed", [], 1200, 30, [900, 100], "Killed by lead, superseded by j2."),
-      j("j9", "summarize-logs", "tribaton", "medium", "codex", "gpt-sol-medium", "done", [], 700, 120, [15000, 2100], "Summarised 6 log files into one page.")];
-    jobs.push(
-      j("j10", "fix-crash-retry", "studio", "heavy", "claude", "sonnet", "done", ["j4"], 330, 140, [26000, 3100], "Fixed the crash by waiting for the editor ready signal.", { retry_of: "j5", tries: ["codex:gpt-sol-high", "claude:sonnet"], changed: ["src/boot.cs", "src/editor.cs"] }),
-      j("d1", "scan-docs", "tribaton", "light", "gemini", "gemini-3.8-flash", "verified", [], 800, 30, [5000, 900], "Scanned 14 docs."),
-      j("d2", "rewrite-guide", "tribaton", "medium", "gemini", "gemini-4-hydrogen", "done", ["d1"], 600, 95, [18000, 4200], "Rewrote the guide intro and fixed 3 links.", { changed: ["docs/guide.md", "docs/old.md", "docs/api.md"] }),
-      j("d3", "publish-docs", "tribaton", "light", "gemini", "gemini-3.8-flash", "queued", ["d2"], 0, 0, [0, 0], "Waits for the guide.", { worker: "", model: "" }));
-    this.meta = { s1: { title: "revinogames", lead: "claude", app: "VS Code", project: "tribaton", ago: 60 }, s2: { title: "shop-api", lead: "codex", app: "VS Code", project: "studio", ago: 180 }, s3: { title: "docs", lead: "gemini", app: "terminal", project: "tribaton", ago: 400 } };
-    const sess = { j1: "s1", j2: "s1", j3: "s1", j6: "s1", j8: "s1", j9: "s1", j4: "s2", j5: "s2", j7: "s2", j10: "s2", d1: "s3", d2: "s3", d3: "s3" };
-    const chg = { j2: ["src/router/route.py", "src/router/select.py", "src/router/__init__.py"], j3: ["tests/test_route.py"], j9: ["logs/summary.md"], j4: ["bench/core.json"] };
-    jobs.forEach(x => { const m = this.meta[sess[x.id]]; x.session = sess[x.id]; x.session_lead = m.lead; x.session_app = m.app; if (chg[x.id]) x.changed = chg[x.id]; });
-    const ev = (ago, job, kind, text) => ({ t: iso(t - ago * 1000), job, kind, text });
+      j("w1", "write-tests", "s1", "medium", "claude", "sonnet", "running", 250, 0, "Adding unit tests for the router.", { hops: [
+        { worker: "gemini", model: "gemini-4-neon", started: at(400), ended: at(260), outcome: "no quota", note: "Gemini ran out of quota, resting until 18:40" },
+        { worker: "claude", model: "sonnet", started: at(250), ended: null, outcome: "running", note: "" }] }),
+      j("w2", "choose-db-layout", "s1", "heavy", "claude", "opus", "running", 170, 0, "Comparing two database layouts.", { group: "race-1", subagents: "on", max_subagents: 3 }),
+      j("w4", "choose-db-layout", "s1", "heavy", "codex", "gpt-sol-high", "running", 168, 0, "Comparing two database layouts.", { group: "race-1" }),
+      j("w3", "fix-doc-links", "s3", "light", "gemini", "gemini-3.8-flash", "running", 95, 0, "Fixing broken links in the guide.", { after: ["d1"] }),
+      j("d1", "scan-docs", "s3", "light", "gemini", "gemini-3.8-flash", "verified", 700, 40, "Scanned 14 docs and found 3 broken links.", { verify_note: "Looks right." }),
+      j("d3", "publish-docs", "s3", "light", "", "", "queued", 0, 0, "Waits for the link fixes.", { after: ["w3"] }),
+      j("f1", "fix-crash", "s2", "heavy", "claude", "sonnet", "done", 640, 210, "Fixed the start-up crash: the app now waits for the editor to be ready.", { changed: ["src/boot.cs", "src/editor.cs"], hops: [
+        { worker: "codex", model: "gpt-sol-high", started: at(1500), ended: at(660), outcome: "time limit", note: "Codex hit its 15 min limit" },
+        { worker: "claude", model: "sonnet", started: at(640), ended: at(430), outcome: "done", note: "" }] }),
+      j("f2", "summarize-logs", "s1", "medium", "codex", "gpt-sol-medium", "verified", 1100, 120, "Summarised 6 log files into one page.", { changed: ["logs/summary.md"] }),
+      j("f3", "lint-pass", "s2", "light", "gemini", "gemini-3.8-flash", "rejected", 1500, 30, "Changed files it was not asked to touch.", { verify_note: "Sent back: touched unrelated files." }),
+      j("f4", "bench-core", "s2", "medium", "codex", "gpt-sol-medium", "failed", 1900, 300, "Could not start the benchmark: the editor was closed."),
+      j("f5", "old-probe", "s1", "light", "claude", "haiku", "killed", 2400, 30, "Stopped by the lead, no longer needed.")];
+    this.meta = { s1: { title: "Router refactor", lead: "claude", app: "VS Code", project: "tribaton", ago: 20, step: "Checking the router tests from Claude", steps: [[30, "Checking the router tests from Claude"], [250, "Moved the tests job to Claude (Gemini out of quota)"], [400, "Split the refactor into three jobs"], [900, "Read the router code"]] }, s2: { title: "Shop API crash", lead: "codex", app: "VS Code", project: "shop-api", ago: 420 }, s3: { title: "Docs clean-up", lead: "gemini", app: "Terminal", project: "tribaton", ago: 90, step: "Waiting for the link fixes", steps: [[90, "Waiting for the link fixes"]] } };
+    jobs.forEach(x => { const m = this.meta[x.session]; x.session_lead = m.lead; x.session_app = m.app; });
+    const ev = (s, job, kind, text) => ({ t: at(s), job, kind, text });
     this.data = { now: iso(t), version: "demo", lead: { name: "claude", model: "opus" },
-      workers: [{ id: "claude", label: "Claude", available: true, reason: "", models: ["sonnet", "haiku"], cooldown_until: null },
+      workers: [{ id: "claude", label: "Claude", available: true, reason: "", models: ["haiku", "sonnet", "opus"], cooldown_until: null },
         { id: "codex", label: "Codex", available: true, reason: "", models: [], cooldown_until: null },
         { id: "gemini", label: "Gemini", available: true, reason: "", models: [], cooldown_until: null }],
-      jobs, events: [ev(5, "j2", "note", "reading router tests"), ev(95, "j3", "start", "started on codex"), ev(140, "j2", "start", "started on claude"), ev(200, "j4", "start", "started on gemini"),
-        ev(300, "j5", "fallback", "codex failed, no fallback left"), ev(420, "j5", "start", "started on codex"), ev(580, "j9", "end", "done"), ev(900, "j1", "verify", "verified OK")],
-      totals: { jobs: jobs.length, tokens_by_worker: { claude: 62700, codex: 51100, gemini: 48900 }, offloaded_tokens: 162700, runs_today: 9, success_rate: 0.78 } };
+      jobs, events: [ev(95, "w3", "start", "Gemini started (flash, 5 min limit)"), ev(168, "w4", "start", "Codex started the race (high effort, 30 min limit)"),
+        ev(170, "w2", "start", "Claude started the race (opus, 30 min limit)"), ev(250, "w1", "start", "Claude took the job over (sonnet, 15 min limit)"),
+        ev(260, "w1", "fallback", "Gemini could not take it (out of quota); resting until 18:40, the job moves on"), ev(430, "f1", "end", "finished in 3 min 30 s on Claude"),
+        ev(660, "f1", "fallback", "Codex hit its time limit, the job moves on"), ev(660, "d1", "verify", "The lead accepted scan-docs")],
+      totals: { jobs: jobs.length, tokens_by_worker: { claude: 62700, codex: 51100, gemini: 48900 }, offloaded_tokens: 162700, runs_today: 11, success_rate: 0.82 } };
     this.stats = { rows: [{ worker: "claude", model: "sonnet", runs: 14, ok: 13, rate: 0.93, avg_seconds: 210, avg_tokens: 42000 }, { worker: "codex", model: "gpt-sol-medium", runs: 11, ok: 8, rate: 0.73, avg_seconds: 150, avg_tokens: 18000 },
       { worker: "gemini", model: "gemini-3.8-flash", runs: 22, ok: 19, rate: 0.86, avg_seconds: 40, avg_tokens: 7000 }],
-      suggestions: ["Light jobs succeed 86% on Gemini Flash: keep routing docs there.", "Codex fails more on long Unity jobs: give them a longer limit."] };
+      suggestions: ["Small doc jobs work 86% of the time on Gemini Flash: keep sending them there.", "Codex runs out of time on long Unity jobs: give them a longer limit."] };
   },
-  preset(speed) {
-    const o = { speed, workers: {} };
-    ["claude", "codex", "gemini"].forEach(w => { o.workers[w] = Object.assign({}, PRESETS[speed]); });
-    return o;
+  story(d) { // scripted changes so the moving parts can be watched and tested (?demo=1&story=1)
+    const age = (Date.now() - (this.t0 || (this.t0 = Date.now()))) / 1000, J = id => d.jobs.find(x => x.id === id);
+    if (age > 4 && J("w3").status === "running") { Object.assign(J("w3"), { status: "done", ended: this.iso(Date.now()), seconds: 100 }); Object.assign(J("d3"), { status: "running", worker: "gemini", model: "gemini-3.8-flash", started: this.iso(Date.now()) }); }
+    if (age > 8 && J("w4").worker === "codex") { const w = J("w4"); w.hops = [{ worker: "codex", model: "gpt-sol-high", started: w.started, ended: this.iso(Date.now()), outcome: "no quota", note: "Codex ran out of quota" }, { worker: "gemini", model: "gemini-4-neon", started: this.iso(Date.now()), outcome: "running" }]; w.worker = "gemini"; }
   },
+  preset(speed) { const o = { speed, workers: {} }; ["claude", "codex", "gemini"].forEach(w => { o.workers[w] = Object.assign({}, PRESETS[speed]); }); return o; },
   api(method, url, body) {
     if (!this.data) this.init();
     const u = new URL(url, "http://x"), p = u.pathname, d = this.data;
     if (p === "/api/state") {
       d.now = this.iso(Date.now());
+      if (/story=1/.test(location.search)) this.story(d);
       d.sessions = Object.keys(this.meta).map(id => { const m = this.meta[id], js = d.jobs.filter(x => x.session === id);
         return { id, title: m.title, lead: m.lead, app: m.app, project: m.project, first: this.iso(Date.now() - 3600000), last: this.iso(Date.now() - m.ago * 1000), jobs: js.length,
-          running: js.filter(x => x.status === "running").length, queued: js.filter(x => x.status === "queued").length, failed: js.filter(x => x.status === "failed").length }; });
+          running: js.filter(x => x.status === "running").length, step: m.step || "", step_t: m.steps ? this.iso(Date.now() - m.steps[0][0] * 1000) : null, steps: (m.steps || []).map(([a, t]) => ({ t: this.iso(Date.now() - a * 1000), text: t })), queued: js.filter(x => x.status === "queued").length, failed: js.filter(x => x.status === "failed").length }; });
       return d;
     }
     if (p === "/api/stats") return this.stats;
@@ -118,18 +164,16 @@ const Demo = {
     if (m[2] === "stop") { job.status = "killed"; job.ended = this.iso(Date.now()); job.seconds = elapsed(job); }
     else if (m[2] === "verify") { job.status = body.ok ? "verified" : "rejected"; job.verify_note = body.note || ""; }
     else {
-      const nj = Object.assign({}, job, { id: "j" + (d.jobs.length + 1), status: "running", started: this.iso(Date.now()), ended: null, seconds: 0, worker: body.worker || job.worker, tries: [], verify_note: "", retry_of: job.id, changed: [] });
+      const w = body.worker || job.worker, nj = Object.assign({}, job, { id: "r" + (d.jobs.length + 1), status: "running", started: this.iso(Date.now()), ended: null, seconds: 0, worker: w, hops: [{ worker: w, model: job.model, started: this.iso(Date.now()), outcome: "running" }], verify_note: "", retry_of: job.id, changed: [] });
       d.jobs.push(nj); return { ok: true, id: nj.id };
     }
     return { ok: true };
   },
   log(id, from) {
-    const j = this.data.jobs.find(x => x.id === id);
-    if (!j) return { text: "", next: from, status: "unknown" };
-    const pool = this.pools[j.worker] || [];
-    if (!pool.length || j.status !== "running") return { text: "", next: from, status: j.status };
-    const n = Math.floor(elapsed(j) / 2.5) % 80 + 3, lines = [];
-    for (let i = from; i < n; i++) lines.push(pool[i % pool.length].replace("{n}", 38 + (i % 7)));
+    const j = this.data.jobs.find(x => x.id === id), pool = j && (this.pools[id] || (j.worker === "codex" ? [] : this.pools.w1));
+    if (!j || !pool.length || j.status !== "running") return { text: "", next: from, status: j ? j.status : "unknown" };
+    const n = Math.min(pool.length, Math.floor(elapsed(j) / 20) + 4), lines = [];
+    for (let i = from; i < n; i++) lines.push(pool[i]);
     return { text: lines.join("\n"), next: Math.max(from, n), status: j.status };
   }
 };
@@ -143,7 +187,7 @@ async function api(method, url, body) {
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
-async function act(path, body) { try { await api("POST", path, body); } catch (e) {} poll(); }
+async function act(path, body) { try { await api("POST", path, body); } catch (e) {} S.sig = {}; poll(); }
 
 // ---------- polling ----------
 async function poll() {
@@ -152,7 +196,7 @@ async function poll() {
     S.offline = false;
     S.tOff = S.demo ? 0 : (Date.parse(S.state.now) - Date.now()) || 0;
   } catch (e) {
-    if (!S.state) { S.demo = true; S.offline = true; S.tOff = 0; S.state = Demo.api("GET", "/api/state"); }
+    if (!S.state || S.demo) { S.demo = true; S.offline = true; S.tOff = 0; S.state = Demo.api("GET", "/api/state"); }
     else S.offline = true;
   }
   if (S.state && S.state.settings) S.settings = S.state.settings;
@@ -163,36 +207,56 @@ async function poll() {
   pollLogs();
 }
 async function pollLogs() {
-  const running = jobsAll().filter(j => j.status === "running");
-  await Promise.all(running.map(async j => {
-    const L = S.logs[j.id] || (S.logs[j.id] = { off: 0, got: false, busy: false });
+  await Promise.all(jobsAll().filter(j => j.status === "running").map(async j => {
+    const L = S.logs[j.id] || (S.logs[j.id] = { off: 0, got: false, busy: false, asked: false });
     if (L.busy) return;
     L.busy = true;
     try {
       const r = await api("GET", "/api/log?id=" + encodeURIComponent(j.id) + "&from=" + L.off);
+      L.asked = true;
       if (typeof r.next === "number") L.off = r.next;
-      if (r.text) { L.got = true; appendLog(j.id, r.text); }
+      if (r.text) { const first = !L.got; L.got = true; appendLog(j.id, r.text); if (first && S.tab === "live") { S.sig.live = ""; render(); } }
     } catch (e) {}
     L.busy = false;
   }));
 }
-function term(id) {
-  if (!S.terms[id]) {
-    const t = h("div", "term"); t.dataset.stick = "1";
-    t.addEventListener("scroll", () => { t.dataset.stick = t.scrollHeight - t.scrollTop - t.clientHeight < 24 ? "1" : "0"; });
-    S.terms[id] = t;
+// ---------- activity feed (plain sentences -> friendly rows) ----------
+function lineKind(s) {
+  if (/error|fail|traceback|broken|could not/i.test(s)) return "err";
+  if (/^(finished|done|all done)|\bpassed\b/i.test(s)) return "done";
+  if (/^(running|run:|testing)/i.test(s)) return "run";
+  if (/^(editing|writing|creating|updating|adding|deleting|renaming|fixing)/i.test(s)) return "edit";
+  if (/^(searching|checking|comparing|scanning|looking|found)/i.test(s)) return "find";
+  if (/^(reading|opening|listing)/i.test(s)) return "read";
+  if (/helper|subagent/i.test(s)) return "help";
+  return "think";
+}
+const CODE_RE = /(`[^`]+`|(?:[\w.-]+[\/\\])*[\w-]+\.[A-Za-z0-9]{1,5}\b|(?:[\w.-]+\/)+)/g;
+function richText(s) { // plain text with file names / commands in monospace; no HTML parsing
+  const box = h("span", "tx"), m = s.match(/^(Running:|Starting a helper:)\s*(.*)$/i);
+  if (m) { const c = h("code", "", cut(m[2], 90)); c.title = m[2]; box.append(m[1] + " ", c); return box; }
+  let i = 0; s.replace(CODE_RE, (x, _g, off) => { if (off > i) box.append(s.slice(i, off)); box.appendChild(h("code", "", x.replace(/`/g, ""))); i = off + x.length; return x; });
+  if (i < s.length) box.append(s.slice(i));
+  return box;
+}
+function feed(id) {
+  if (!S.feeds[id]) {
+    const f = h("div", "feed"); f.dataset.stick = "1";
+    f.addEventListener("scroll", () => { f.dataset.stick = f.scrollHeight - f.scrollTop - f.clientHeight < 24 ? "1" : "0"; });
+    S.feeds[id] = f;
   }
-  return S.terms[id];
+  return S.feeds[id];
 }
 function appendLog(id, text) {
-  const t = term(id), stick = t.dataset.stick !== "0";
+  const f = feed(id), stick = f.dataset.stick !== "0";
   text.split("\n").forEach(line => {
-    if (!line.trim()) return;
-    const c = /^>/.test(line) ? "c" : /error|fail|traceback/i.test(line) ? "e" : /passed|done|ok\b/i.test(line) ? "g" : "";
-    t.appendChild(h("div", c, line));
+    line = cleanLine(line); if (!line) return;
+    const k = lineKind(line);
+    f.querySelectorAll(".now").forEach(e => e.classList.remove("now"));
+    f.appendChild(h("div", "fl " + k + " now", null, [h("span", "fi", null, [icon(k)]), richText(line)]));
   });
-  while (t.childNodes.length > MAX_LINES) t.removeChild(t.firstChild);
-  if (stick) t.scrollTop = t.scrollHeight;
+  while (f.childNodes.length > MAX_LINES) f.removeChild(f.firstChild);
+  if (stick) f.scrollTop = f.scrollHeight;
 }
 
 // ---------- notifications ----------
@@ -204,477 +268,540 @@ function detectFinals() {
   S.prev = cur;
 }
 function notifyFinal(j) {
-  const msg = T("jobFinal", j.name, stLabel(j.status), j.worker);
+  const msg = T("jobFinal", j.name, stLabel(j.status), wname(j.worker));
   try { if (S.notif && "Notification" in window && Notification.permission === "granted") new Notification(T("title"), { body: msg }); } catch (e) {}
-  if (document.hidden) {
-    let on = false; clearInterval(flashTimer);
-    flashTimer = setInterval(() => { document.title = on ? T("title") : "● " + msg; on = !on; }, 900);
-  }
+  if (document.hidden) { let on = false; clearInterval(flashTimer); flashTimer = setInterval(() => { document.title = on ? T("title") : "● " + msg; on = !on; }, 900); }
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { clearInterval(flashTimer); document.title = T("title"); } });
-function bellClick() {
-  try {
-    if (!("Notification" in window)) return;
-    Notification.requestPermission().then(p => { S.notif = p === "granted"; renderChrome(); });
-  } catch (e) {}
-}
-function initNotif() { try { S.notif = "Notification" in window && Notification.permission === "granted"; } catch (e) { S.notif = false; } }
+function bellClick() { try { if ("Notification" in window) Notification.requestPermission().then(p => { S.notif = p === "granted"; renderChrome(); }); } catch (e) {} }
 
-// ---------- chrome ----------
+// ---------- chrome: top bar + sidebar ----------
+const narrow = () => innerWidth < 800;
 function setTab(tab) {
-  S.tab = tab;
+  S.tab = tab; S.selected = null;
   try { localStorage.setItem("tb_tab", tab); } catch (e) {}
-  if (tab === "stats") api("GET", "/api/stats").then(r => { S.stats = r; render(); }).catch(() => {});
+  if (tab === "stats") api("GET", "/api/stats").then(r => { S.stats = r; S.sig.stats = ""; render(); }).catch(() => {});
   render();
 }
 function renderChrome() {
-  const d = S.state;
-  $("lead").textContent = T("lead") + ": " + ((d.lead && d.lead.name) || "?") + " · " + ((d.lead && d.lead.model) || "?");
   const m = $("mode"); m.textContent = "";
   if (S.demo) m.appendChild(h("span", "badge", S.offline ? T("offline") : T("demo")));
   $("dot").className = "dot" + (S.offline && !S.demo ? " off" : "");
-  $("upd").textContent = new Date(nowMs()).toLocaleTimeString([], { hour12: false });
-  const tabs = $("tabs"); tabs.textContent = "";
-  TABS.forEach(k => { const b = h("button", k === S.tab ? "on" : "", T(k)); b.type = "button"; b.onclick = () => setTab(k); tabs.appendChild(b); });
+  $("upd").textContent = new Date(nowMs()).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" });
+  const tabs = $("tabs");
+  if (tabs.dataset.k !== LANG + S.tab) {
+    tabs.dataset.k = LANG + S.tab; tabs.textContent = "";
+    TABS.forEach(k => tabs.appendChild(btn(k === S.tab ? "on" : "", T(k), () => setTab(k))));
+  }
   const bell = $("bell");
   bell.className = "ibtn" + (S.notif ? " on" : "");
   bell.title = S.notif ? T("notifyOn") : (("Notification" in window) && Notification.permission === "denied" ? T("notifyDenied") : T("notify"));
-  $("lang").textContent = LANG === "en" ? "EN · tr" : "en · TR";
-  $("projLbl").textContent = T("project");
+  $("lang").textContent = T("langBtn");
+  $("sideTg").title = T("toggleSide");
   TABS.forEach(k => $("v-" + k).classList.toggle("on", k === S.tab));
-}
-function ago(iso) {
-  const sec = (nowMs() - Date.parse(iso)) / 1000;
-  if (!isFinite(sec)) return "";
-  return sec < 60 ? T("justNow") : sec < 3600 ? T("agoM", Math.floor(sec / 60)) : sec < 86400 ? T("agoH", Math.floor(sec / 3600)) : T("agoD", Math.floor(sec / 86400));
+  document.body.classList.toggle("side-off", !narrow() && !S.side);
+  document.body.classList.toggle("side-open", narrow() && S.sideOpen);
 }
 const sessTitle = x => x.title || x.project || x.id;
-function setSession(id) { S.session = id; try { localStorage.setItem("tb_session", id); } catch (e) {} render(); }
-function renderSessions() {
-  const bar = $("sessions"), ss = sessionsAll();
-  bar.style.display = ss.length ? "" : "none";
+function setSession(id) { S.session = id; S.sideOpen = false; try { localStorage.setItem("tb_session", id); } catch (e) {} render(); }
+function renderSide() {
+  const side = $("side"), ss = sessionsAll();
   if (S.session && ss.length && !ss.some(x => x.id === S.session)) S.session = "";
-  if (document.activeElement === $("ssel")) return;
-  const box = $("schips"), sl = box.scrollLeft; box.textContent = "";
-  const chip = (id, kids) => { const b = h("button", "schip" + (S.session === id ? " on" : ""), null, kids); b.type = "button"; b.onclick = () => setSession(id); return b; };
-  box.appendChild(chip("", [h("b", "", T("sessAll")), h("span", "sm", ss.length + " \u00b7 " + jobsAll().length + " " + T("jobs"))]));
-  ss.forEach(x => {
-    const dot = h("span", "sdot"); dot.style.background = COL[x.lead] || "var(--mute)";
-    const badges = h("span", "sbad");
-    if (x.running) badges.appendChild(h("span", "run", "\u25cf " + x.running));
-    if (x.queued) badges.appendChild(h("span", "q", "\u23f3 " + x.queued));
-    if (x.failed) badges.appendChild(h("span", "bad", "\u25cf"));
-    const c = chip(x.id, [dot, h("span", "stx", null, [h("b", "", sessTitle(x)), h("span", "sm", [x.app, ago(x.last)].filter(Boolean).join(" \u00b7 "))]), badges]);
-    c.title = [x.title, x.project, x.lead, x.app].filter(Boolean).join(" \u00b7 ") + (x.failed ? " \u00b7 " + T("failedN", x.failed) : "");
-    box.appendChild(c);
+  const sig = JSON.stringify([LANG, S.session, ss.map(x => [x.id, x.title, x.running, x.queued, x.failed, x.step, ago(x.step_t || x.last)])]);
+  if (side.dataset.sig === sig) return; side.dataset.sig = sig; side.textContent = "";
+  side.appendChild(h("div", "shead", T("chats")));
+  const all = jobsAll(), run = all.filter(j => j.status === "running").length;
+  const item = (id, dotCol, title, sub, badge, tip) => {
+    const dot = h("span", "sdot"); dot.style.background = dotCol;
+    const b = btn("sitem" + (S.session === id ? " on" : ""), null, () => setSession(id), tip);
+    b.append(dot, h("span", "stx", null, [h("b", "", title), h("span", "", sub)]));
+    if (badge) b.appendChild(h("span", "sbad", badge));
+    return b;
+  };
+  side.appendChild(item("", "var(--ink)", T("allChats"), T("allChatsSub"), run ? T("runningN", run) : ""));
+  side.appendChild(h("div", "ssep"));
+  ss.slice().sort((a, b) => String(b.last).localeCompare(String(a.last))).forEach(x => {
+    const solo = !x.jobs && fresh(x.step_t || x.last, 30);
+    const badge = x.running ? T("runningN", x.running) : x.queued ? T("waitingN", x.queued) : solo ? T("soloSide") : "";
+    const tip = [x.title, x.project, wname(x.lead), x.app].filter(Boolean).join(" · ") + (x.failed ? " · " + T("problemsN", x.failed) : "");
+    const row = item(x.id, COL[x.lead] || "var(--mute)", sessTitle(x), (x.step ? [cut(x.step, 60), ago(x.step_t || x.last)] : [x.app, ago(x.last)]).filter(Boolean).join(" · "), badge, tip); if (solo && !x.running && !x.queued) row.classList.add("solo-s"); side.appendChild(row);
   });
-  box.scrollLeft = sl;
-  const sel = $("ssel"); sel.textContent = "";
-  const o0 = h("option", "", T("sessAll")); o0.value = ""; sel.appendChild(o0);
-  ss.forEach(x => { const o = h("option", "", sessTitle(x) + " \u00b7 " + (x.app || "") + (x.running ? " \u25cf" + x.running : "")); o.value = x.id; sel.appendChild(o); });
-  sel.value = S.session;
-}
-function renderProject() {
-  const sel = $("proj"), ps = [...new Set(jobsAll().map(j => j.project).filter(Boolean))].sort(), key = LANG + ps.join("|");
-  if (sel.dataset.key !== key) {
-    sel.dataset.key = key; sel.textContent = "";
-    const o = h("option", "", T("all")); o.value = ""; sel.appendChild(o);
-    ps.forEach(p => { const x = h("option", "", p); x.value = p; sel.appendChild(x); });
-  }
-  sel.value = S.project;
-}
-function renderFooter() {
-  const d = S.state, f = $("feed"), names = {};
-  f.textContent = "";
-  jobsAll().forEach(j => { names[j.id] = j; });
-  (d.events || []).filter(e => (!S.project || !names[e.job] || names[e.job].project === S.project) && (!S.session || !names[e.job] || names[e.job].session === S.session))
-    .slice().sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 15).forEach(e => {
-      const k = I18N.en["ev_" + e.kind] ? T("ev_" + e.kind) : (e.kind || "");
-      f.appendChild(h("div", "", null, [h("time", "", String(e.t || "").slice(11, 19)), h("i", "", k), h("span", "", (names[e.job] ? names[e.job].name + ": " : "") + (e.text || ""))]));
-    });
-  if (!f.firstChild) f.appendChild(h("div", "", T("noEvents")));
-  f.classList.toggle("open", S.feedOpen);
-  const tg = $("feedTg"); tg.textContent = (S.feedOpen ? "\u25b4 " : "\u25be ") + T("events");
-  const t = d.totals || {}, tk = Object.values(t.tokens_by_worker || {}).reduce((a, b) => a + (b || 0), 0);
-  $("tot").textContent = (t.jobs != null ? t.jobs : jobsAll().length) + " " + T("jobs") + " · " + fmtN(tk) + " " + T("tokens");
+  if (!ss.length) side.appendChild(h("p", "smute", T("noChats")));
 }
 
-// ---------- shared: action buttons ----------
+// ---------- shared: worker state + action buttons ----------
+function workerState(w, running) {
+  const cool = w.cooldown_until && Date.parse(w.cooldown_until) > nowMs();
+  if (!w.available && !cool) return { k: "off", t: w.reason ? T("offWhy", w.reason) : T("off") };
+  if (cool) return { k: "cool", t: T("outUntil", whenTxt(w.cooldown_until)) };
+  if (running) return { k: "work", t: T("working") };
+  return { k: "free", t: T("idle") };
+}
+function retryMenu(j) {
+  const d = h("details", "menu"), s = h("summary", "btn", T("tryAgain")), list = h("div", "mlist");
+  const go = body => { d.open = false; act("/api/job/" + j.id + "/retry", body); };
+  list.appendChild(btn("mi", T("sameAI"), () => go({ worker: "" })));
+  workersAll().filter(w => w.id !== j.worker).forEach(w => { const b = btn("mi", T("onAI", w.label || w.id), () => go({ worker: w.id })); b.prepend(avatar(w.id)); list.appendChild(b); });
+  list.appendChild(btn("mi", T("heavier"), () => go({ worker: j.worker, up: true })));
+  d.append(s, list);
+  return d;
+}
 function actions(j) {
   const box = h("div", "acts");
-  if (j.status === "running") {
-    const b = h("button", "btn stop", T("stop")); b.type = "button"; b.onclick = () => act("/api/job/" + j.id + "/stop", {});
-    box.appendChild(b); return box;
-  }
+  if (j.status === "running") { const b = btn("btn quiet", T("stop"), () => act("/api/job/" + j.id + "/stop", {})); b.prepend(icon("stop")); box.appendChild(b); return box; }
   if (!FINAL.includes(j.status)) return box;
   if (S.reject[j.id]) {
     const inp = h("input"); inp.placeholder = T("notePh"); inp.maxLength = 300; inp.value = S.reject[j.id] === true ? "" : S.reject[j.id];
     const go = () => { delete S.reject[j.id]; act("/api/job/" + j.id + "/verify", { ok: false, note: inp.value }); };
-    inp.onkeydown = e => { if (e.key === "Enter") go(); if (e.key === "Escape") { delete S.reject[j.id]; inp.blur(); render(); } };
+    inp.onkeydown = e => { if (e.key === "Enter") go(); if (e.key === "Escape") { delete S.reject[j.id]; inp.blur(); S.sig = {}; render(); } };
     inp.oninput = () => { S.reject[j.id] = inp.value || true; };
-    const s = h("button", "btn no", T("send")), c = h("button", "btn", T("cancel"));
-    s.type = c.type = "button"; s.onclick = go; c.onclick = () => { delete S.reject[j.id]; render(); };
-    box.append(inp, s, c); setTimeout(() => inp.focus(), 0); return box;
+    box.append(inp, btn("btn primary", T("send"), go), btn("btn", T("cancel"), () => { delete S.reject[j.id]; S.sig = {}; render(); }));
+    setTimeout(() => inp.focus(), 0); return box;
   }
-  const sel = h("select"), o0 = h("option", "", T("sameWorker")); o0.value = ""; sel.appendChild(o0);
-  ((S.state && S.state.workers) || []).forEach(w => { const o = h("option", "", w.label || w.id); o.value = w.id; sel.appendChild(o); });
-  const r = h("button", "btn", T("retry")); r.type = "button"; r.onclick = () => act("/api/job/" + j.id + "/retry", { worker: sel.value });
-  box.append(sel, r);
   if (j.status === "done") {
-    const a = h("button", "btn ok", T("accept")), n = h("button", "btn no", T("reject")); a.type = n.type = "button";
-    a.onclick = () => act("/api/job/" + j.id + "/verify", { ok: true, note: "" });
-    n.onclick = () => { S.reject[j.id] = true; render(); };
-    box.append(a, n);
+    box.append(h("span", "hint", T("leadChecks")), btn("btn subtle", T("accept"), () => act("/api/job/" + j.id + "/verify", { ok: true, note: "" })),
+      btn("btn subtle", T("reject"), () => { S.reject[j.id] = true; S.sig = {}; render(); }));
   }
+  box.appendChild(retryMenu(j));
   return box;
 }
+function ring(j, size) { // progress ring for time used
+  const r = size / 2 - 2.5, c = 2 * Math.PI * r, s = sv("svg", { viewBox: "0 0 " + size + " " + size, width: size, height: size, class: "ring" });
+  s.appendChild(sv("circle", { cx: size / 2, cy: size / 2, r, class: "rb" }));
+  const f = sv("circle", { cx: size / 2, cy: size / 2, r, class: "rf", "stroke-dasharray": c.toFixed(1), "stroke-dashoffset": (c * (1 - Math.min(1, elapsed(j) / limitOf(j)))).toFixed(1), transform: "rotate(-90 " + size / 2 + " " + size / 2 + ")" });
+  f.dataset.start = j.started || ""; f.dataset.lim = limitOf(j); f.dataset.c = c;
+  s.appendChild(f);
+  return s;
+}
+function timeLabel(j) { const t = h("span", "tm", fmtT(elapsed(j)) + " / " + fmtT(limitOf(j))); t.dataset.start = j.started || ""; t.dataset.lim = limitOf(j); t.title = T("timeTip"); return t; }
+function sizeTag(j) { const s = h("span", "tag", tierTxt(j)); s.title = T("tierTip_" + j.tier); return s; }
 
-// ---------- watch view ----------
-function subChip(j) {
-  if (!j.subagents || j.subagents === "off") return null;
-  return h("span", "pill sub", "\u26a1 " + T("subagents") + (j.max_subagents ? " \u2264" + j.max_subagents : " " + j.subagents));
+// ---------- flow view (hero) ----------
+// Built once per layout, then updated in place each poll: tokens are kept by job id and slide (FLIP) when they change AI, fly into Done when finished.
+const F = { tok: {}, ghost: {}, traySig: "", known: null };
+const isToday = iso => { const d = new Date(iso); return !isNaN(d) && d.toDateString() === new Date(nowMs()).toDateString(); };
+function follow(el) { if (el && el.isConnected && Date.now() - (S.userAt || 0) > 10000 && S.tab === "flow") el.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+function flash(el) { if (!el) return; el.classList.remove("fresh"); void el.offsetWidth; el.classList.add("fresh"); }
+function availText(w) { // one plain sentence about whether this AI can take work
+  const st = workerState(w, 0), n = w.label || w.id;
+  if (st.k === "cool") return T("restingQ", n, whenTxt(w.cooldown_until));
+  if (st.k === "off") return w.reason ? T("offR", n, w.reason) : T("offP", n);
+  return T("freeP", n);
 }
-function queueStrip(jobs) {
-  const q = jobs.filter(j => j.status === "queued" && !j.worker);
-  if (!q.length) return null;
-  const tierTxt = j => (I18N.en["tier_" + j.tier] ? T("tier_" + j.tier) : (j.tier || ""));
-  return h("div", "queue", null, [h("span", "lbl", T("queue") + " \u00b7 " + q.length)].concat(q.map(j =>
-    h("span", "qitem", null, [h("b", "", j.name), h("span", "pill", tierTxt(j)), h("span", "meta", (j.after || []).length ? T("waitingFor") + " " + j.after.join(", ") : "")]))));
+function renderFlow(force) {
+  const root = $("v-flow"), lsig = JSON.stringify([LANG, S.session, S.project, innerWidth > 900, workersAll().map(w => w.id)]);
+  if (force || S.sig.flow !== lsig || !root.querySelector(".stage")) {
+    S.sig.flow = lsig; root.textContent = ""; F.tok = {}; F.ghost = {}; F.traySig = ""; F.known = null;
+    const stage = h("div", "stage");
+    const lead = h("div", "lead", null, [h("div", "ltop", null, [h("span", "lav"), h("div", "", null, [h("b", "lname"), h("span", "", T("leadSub"))]), h("span", "pill lcount")]), h("div", "lsteps")]); lead.id = "leadCard";
+    stage.appendChild(h("div", "leadrow", null, [lead]));
+    stage.appendChild(h("div", "today"));
+    stage.appendChild(h("div", "solo"));
+    const lanes = h("div", "lanes");
+    workersAll().forEach(w => {
+      const card = h("div", "aic"); card.dataset.w = w.id; card.style.setProperty("--c", wcol(w.id));
+      card.append(h("div", "aih", null, [avatar(w.id, true), h("div", "", null, [h("b", "", w.label || w.id), h("span", "stw", null, [h("i", "sd"), h("span", "swt")])])]), h("div", "aib"), h("div", "aif"));
+      lanes.appendChild(card);
+    });
+    stage.appendChild(lanes);
+    stage.appendChild(h("div", "next", null, [h("span", "lbl", T("upNext"))]));
+    stage.appendChild(h("div", "tray", null, [h("div", "lbl", T("finished")), h("div", "tlist")]));
+    stage.append(sv("svg", { class: "wires" }), sv("svg", { class: "wires hops2" }), h("div", "wlabels"));
+    root.appendChild(stage);
+  }
+  updateFlow(root.querySelector(".stage"));
 }
-function runCard(j) {
-  const lim = (j.minutes ? j.minutes * 60 : TIER_LIMIT[j.tier] || 900), el = elapsed(j), tk = j.tokens || {};
-  const fill = h("i"); fill.style.width = Math.min(100, el / lim * 100) + "%";
-  const bar = h("div", "pbar" + (el > lim ? " hot" : ""), null, [fill]);
-  const tm = h("span", "tm", fmtT(el) + " / " + fmtT(lim)); tm.dataset.start = j.started || ""; tm.dataset.lim = lim;
-  const tierTxt = I18N.en["tier_" + j.tier] ? T("tier_" + j.tier) : (j.tier || "");
-  const card = h("div", "job", null, [
-    h("div", "jt", null, [h("b", "", j.name), h("span", "pill", tierTxt), subChip(j), h("span", "pill st", stLabel(j.status))]),
-    h("div", "meta", null, [h("span", "", j.model || ""), tm, h("span", "", fmtN(tk.total) + " " + T("tokens"))]),
-    bar]);
-  card.style.setProperty("--sc", "var(--running)");
-  return card;
-}
-function termFor(j) {
-  const L = S.logs[j.id] || {};
-  if (L.got) return term(j.id);
-  return h("div", "term wait", null, [h("span", "spin", null, [h("i"), h("i"), h("i")]), h("span", "", L.busy !== undefined ? T("workingEnd") : T("waitingLog"))]);
-}
-function finalCard(j) {
-  const tk = j.tokens || {};
-  const card = h("div", "job", null, [
-    h("div", "lbl", T("lastJob")),
-    h("div", "jt", null, [h("b", "", j.name), subChip(j), h("span", "pill st", stLabel(j.status))]),
-    h("div", "meta", null, [h("span", "", j.model || ""), h("span", "", fmtT(elapsed(j))), h("span", "", fmtN(tk.total) + " " + T("tokens"))]),
-    h("div", "sum", j.summary || T("noSummary")), actions(j)]);
-  card.style.setProperty("--sc", "var(" + (ST_COL[j.status] || "--queued") + ")");
-  return card;
-}
-function renderWatch() {
-  const root = $("v-watch"), jobs = jobsOf(), grid = h("div", "grid");
-  (S.state.workers || []).forEach(w => {
-    const mine = jobs.filter(j => j.worker === w.id), run = mine.filter(j => j.status === "running");
-    const fin = mine.filter(j => FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)))[0];
-    const cool = w.cooldown_until && Date.parse(w.cooldown_until) > nowMs();
-    let av;
-    if (!w.available) av = h("span", "av off", T("off") + (w.reason ? ": " + w.reason : ""));
-    else if (cool) av = h("span", "av cool", T("cooling", new Date(w.cooldown_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
-    else av = h("span", "av ok", T("available"));
-    av.title = w.reason || "";
-    const body = h("div", "pb");
-    if (run.length) run.forEach(j => { body.appendChild(runCard(j)); body.appendChild(termFor(j)); body.appendChild(actions(j)); });
-    else {
-      body.appendChild(h("div", "idle", null, [h("div", "moon"), h("b", "", T("idle")), h("span", "", T("idleSub"))]));
-      if (fin) body.appendChild(finalCard(fin));
+function updateFlow(stage) {
+  const jobs = jobsOf(), run = jobs.filter(j => j.status === "running"), queued = jobs.filter(j => j.status === "queued");
+  const first = F.known === null, known = F.known || {};
+  // lead + today strip
+  const ln = (S.state.lead && S.state.lead.name) || "", lav = stage.querySelector(".lav");
+  if (!lav.firstChild) lav.appendChild(avatar(ln, true));
+  stage.querySelector(".lname").textContent = T("lead") + " · " + wname(ln);
+  const counts = [run.length ? T("runningN", run.length) : "", queued.length ? T("waitingN", queued.length) : ""].filter(Boolean).join(" · ");
+  const lc = stage.querySelector(".lcount"); lc.textContent = counts; lc.style.display = counts ? "" : "none";
+  leadSteps(stage.querySelector(".lsteps"));
+  const tt = S.state.totals || {}, td = jobsAll().filter(j => isToday(j.created || j.started)), sr = tt.success_rate;
+  const today = stage.querySelector(".today"); today.textContent = "";
+  today.append(h("span", "lbl", T("today")), h("span", "", T("todayJobs", tt.runs_today != null ? tt.runs_today : td.length)));
+  if (tt.offloaded_tokens) today.appendChild(h("span", "", T("keptOff", fmtN(tt.offloaded_tokens))));
+  if (sr != null) today.appendChild(h("span", "", T("successP", Math.round(sr * (sr <= 1 ? 100 : 1)) + "%")));
+  // a chat that works without handing out jobs
+  const solo = stage.querySelector(".solo"), ses = S.session && sessionsAll().find(x => x.id === S.session);
+  const soloOn = !run.length && !queued.length && (!!ses && !jobs.length || !jobsAll().length);
+  solo.style.display = soloOn ? "" : "none";
+  if (soloOn) {
+    solo.textContent = "";
+    solo.append(h("b", "", ses ? T("soloTitle") : T("emptyFlow")), h("span", "", ses ? T("soloBody", workersAll().map(availText).join(" · ")) : T("emptyFlowHow")));
+  }
+  // AI cards: state + idle facts
+  workersAll().forEach(w => {
+    const card = stage.querySelector('.aic[data-w="' + w.id + '"]'); if (!card) return;
+    const mine = run.filter(j => j.worker === w.id), st = workerState(w, mine.length);
+    card.className = "aic " + st.k; card.querySelector(".swt").textContent = st.t;
+    const foot = card.querySelector(".aif"), sig = JSON.stringify([LANG, st.k, w.reason, w.cooldown_until, mine.length, jobs.filter(j => j.worker === w.id).map(j => j.id + j.status)]);
+    if (foot.dataset.sig === sig) return; foot.dataset.sig = sig; foot.textContent = "";
+    if (mine.length) return;
+    if (st.k === "cool") foot.appendChild(h("div", "av2 cool", T("outSub")));
+    const mineAll = jobsAll().filter(j => j.worker === w.id && FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)));
+    const last = mineAll[0];
+    if (last) {
+      const b = btn("lastj", null, () => openJob(last.id));
+      b.append(h("span", "lbl", T("lastJob")), h("b", "", last.name), h("span", "", cut(firstLine(last.summary) || stLabel(last.status), 90)), h("span", "mut", stLabel(last.status) + " · " + ago(last.ended || last.started)));
+      foot.appendChild(b);
     }
-    const p = h("div", "panel", null, [h("div", "ph", null, [h("b", "", w.label || w.id), av]), body]);
-    p.style.setProperty("--c", wcol(w.id));
-    grid.appendChild(p);
+    const tdw = mineAll.filter(j => isToday(j.ended || j.started));
+    if (tdw.length) foot.appendChild(h("div", "mut", T("todayN", tdw.length, fmtN(tdw.reduce((a, j) => a + ((j.tokens || {}).total || 0), 0)))));
   });
-  root.textContent = ""; const qs = queueStrip(jobs); if (qs) root.appendChild(qs); root.appendChild(grid);
-  Object.keys(S.terms).forEach(id => { const t = S.terms[id]; if (t.isConnected && t.dataset.stick !== "0") t.scrollTop = t.scrollHeight; });
+  // tokens: record where everything is, move, then slide from the old place
+  const pre = {}; Object.keys(F.tok).forEach(id => { const e = F.tok[id]; if (e.isConnected) pre[id] = e.getBoundingClientRect(); });
+  const want = {}, moved = [], born = [];
+  const put = (j, parent) => {
+    want[j.id] = 1;
+    let e = F.tok[j.id]; const k = JSON.stringify([LANG, j.status, j.worker, j.group, j.after, j.name]);
+    if (!e) { e = F.tok[j.id] = h("button", "tok"); e.type = "button"; e.onclick = () => openJob(j.id); e.dataset.id = j.id; if (!first && !known[j.id]) born.push(e); }
+    if (e._k !== k) { e._k = k; fillToken(e, j); }
+    if (e.parentNode !== parent) { if (e.parentNode && pre[j.id]) moved.push(j.id); parent.appendChild(e); }
+  };
+  workersAll().forEach(w => {
+    const body = stage.querySelector('.aic[data-w="' + w.id + '"] .aib');
+    run.filter(j => j.worker === w.id).sort((a, b) => hopsOf(a).length - hopsOf(b).length).forEach(j => put(j, body));
+  });
+  const next = stage.querySelector(".next"); queued.forEach(j => put(j, next)); next.style.display = queued.length ? "" : "none";
+  const flyers = [];
+  Object.keys(F.tok).forEach(id => { if (!want[id]) { const e = F.tok[id]; if (pre[id]) flyers.push({ id, r: pre[id], el: e }); e.remove(); delete F.tok[id]; } });
+  // ghosts: where a job stopped on an AI before it moved on
+  const gw = {}, ghosts = [];
+  run.concat(queued).forEach(j => hopsOf(j).forEach((hp, i, arr) => {
+    if (i >= arr.length - 1) return;
+    const key = j.id + "|" + i, body = stage.querySelector('.aic[data-w="' + hp.worker + '"] .aib'); if (!body) return;
+    gw[key] = 1; const oc = ocKey(hp.outcome);
+    let g = F.ghost[key];
+    if (!g) { g = F.ghost[key] = h("div", "tok ghost", null, [h("span", "gx", null, [icon(oc === "noquota" ? "wait" : "err")]), h("span", "tt", null, [h("b", "", j.name), h("span", "", T("oc_" + oc))])]); g.title = hp.note || ""; if (!first) flash(g); }
+    if (g.parentNode !== body) body.appendChild(g);
+    ghosts.push({ from: g, to: j.id, oc });
+  }));
+  Object.keys(F.ghost).forEach(k => { if (!gw[k]) { F.ghost[k].remove(); delete F.ghost[k]; } });
+  stage._ghosts = ghosts;
+  workersAll().forEach(w => { const c = stage.querySelector('.aic[data-w="' + w.id + '"]'); c.classList.toggle("has", !!c.querySelector(".aib").firstChild); });
+  // done list
+  renderTray(stage);
+  // animate
+  moved.forEach(id => { const e = F.tok[id], a = pre[id], b = e.getBoundingClientRect(); slide(e, a.left - b.left, a.top - b.top); flash(e); follow(e); });
+  born.forEach(e => { flash(e); follow(e); });
+  flyers.forEach(f => {
+    const row = stage.querySelector('.ti[data-id="' + f.id + '"]'), c = f.el; c.classList.add("flyer");
+    Object.assign(c.style, { position: "fixed", left: f.r.left + "px", top: f.r.top + "px", width: f.r.width + "px", height: f.r.height + "px", margin: 0 });
+    document.body.appendChild(c);
+    if (!row || !c.animate) { c.remove(); return; }
+    const t = row.getBoundingClientRect();
+    const an = c.animate([{ transform: "none", opacity: 1 }, { transform: `translate(${t.left - f.r.left}px,${t.top - f.r.top}px) scale(.9)`, opacity: 0 }], { duration: 700, easing: "cubic-bezier(.25,.1,.25,1)" });
+    let done = false; const end = () => { if (done) return; done = true; c.remove(); flash(row); follow(row); };
+    an.onfinish = end; setTimeout(end, 900);
+  });
+  const k2 = {}; jobs.forEach(j => { k2[j.id] = 1; }); F.known = k2;
+  drawWires();
+  if (moved.length || flyers.length) setTimeout(drawWires, 720);
 }
-function tick() { // live timers without a full render
-  document.querySelectorAll(".tm[data-start]").forEach(e => {
-    const st = Date.parse(e.dataset.start); if (!isFinite(st)) return;
-    const el = (nowMs() - st) / 1000, lim = +e.dataset.lim;
-    e.textContent = fmtT(el) + " / " + fmtT(lim);
-    const bar = e.closest(".job").querySelector(".pbar");
-    if (bar) { bar.firstChild.style.width = Math.min(100, el / lim * 100) + "%"; bar.classList.toggle("hot", el > lim); }
-  });
+// what the lead itself is doing: the chat's current step and its recent milestones
+const fresh = (iso, min) => iso && (nowMs() - Date.parse(iso)) / 60000 < min;
+function leadSteps(box) {
+  const ss = sessionsAll(), ses = S.session && ss.find(x => x.id === S.session);
+  const sig = JSON.stringify([LANG, S.session, ses ? [ses.step, ses.step_t, ses.steps] : ss.map(x => [x.id, x.step, x.step_t]), Math.floor(nowMs() / 60000)]);
+  if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.textContent = "";
+  const line = (live, text, meta, title) => { const r = h("div", "lstep" + (live ? " live" : ""), null, [h("i", "pdot"), title ? h("b", "", title) : null, h("span", "lt", text), h("time", "", meta)]); return r; };
+  if (ses) {
+    if (ses.step) box.appendChild(line(fresh(ses.step_t, 10), ses.step, ago(ses.step_t), T("leadNow")));
+    const past = (ses.steps || []).slice().sort((a, b) => String(b.t).localeCompare(String(a.t))).filter(x => x.text !== ses.step).slice(0, 5);
+    if (past.length) { const ol = h("ol", "lpast"); past.forEach(x => ol.appendChild(h("li", "", null, [h("span", "lt", x.text), h("time", "", hhmm(x.t))]))); box.appendChild(ol); }
+  } else ss.filter(x => x.step && fresh(x.step_t || x.last, 30)).sort((a, b) => String(b.step_t).localeCompare(String(a.step_t))).slice(0, 5)
+    .forEach(x => box.appendChild(line(fresh(x.step_t, 10), x.step, ago(x.step_t), sessTitle(x))));
+  box.style.display = box.firstChild ? "" : "none";
 }
-
-// ---------- board view ----------
-function renderBoard() {
-  const d = S.state, wrap = $("graph"), svg = $("svg");
-  const W = Math.max(300, wrap.clientWidth - 2), pad = 8, lw = (W - pad * 2) / 3, nw = lw - GAP;
-  const ws = (d.workers || []).slice(0, 3), jobs = jobsOf(), pos = {};
-  let maxY = 130;
-  ws.forEach((w, i) => {
-    const mine = jobs.filter(j => j.worker === w.id).slice().reverse(), shown = mine.slice(0, GRAPH_LIMIT), x = pad + i * lw + GAP / 2;
-    shown.forEach((j, k) => { pos[j.id] = { x, y: 92 + k * (NH + GAP), w: nw, i }; maxY = Math.max(maxY, 92 + k * (NH + GAP) + NH); });
-    w._more = mine.length - shown.length; w._x = x;
+function slide(e, dx, dy) {
+  if (!e.animate || (!dx && !dy)) return;
+  e.style.zIndex = 5;
+  const an = e.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }], { duration: 650, easing: "cubic-bezier(.25,.1,.25,1)" });
+  an.onfinish = () => { e.style.zIndex = ""; drawWires(); };
+}
+function fillToken(e, j) {
+  e.className = "tok " + j.status + (e.classList.contains("fresh") ? " fresh" : ""); e.style.setProperty("--c", wcol(j.worker)); e.title = firstLine(j.summary);
+  e.textContent = "";
+  const sub = [];
+  if (j.status === "running") { e.appendChild(ring(j, 26)); sub.push(timeLabel(j)); }
+  else e.appendChild(h("span", "gx", null, [icon("wait")]));
+  if (j.group) { const r = h("span", "tag race", T("race")); r.title = T("raceTip"); sub.push(r); }
+  if (j.status === "queued" && (j.after || []).length) { const o = jobById(j.after[0]); const w = h("span", "", T("waitsFor", o ? o.name : j.after[0])); w.title = T("waitsTip"); sub.push(w); }
+  e.appendChild(h("span", "tt", null, [h("b", "", j.name), h("span", "", null, sub)]));
+}
+function token(j) { const e = h("button", "tok"); e.type = "button"; e.dataset.id = j.id; e.onclick = () => openJob(j.id); fillToken(e, j); return e; }
+function renderTray(stage) {
+  const jobs = jobsOf(), fin = jobs.filter(j => FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)));
+  let list = fin.filter(j => isToday(j.ended || j.started)); if (!list.length) list = fin.slice(0, TRAY_MAX);
+  const shown = S.trayAll ? list : list.slice(0, TRAY_MAX), group = !S.session && sessionsAll().length > 1;
+  const sig = JSON.stringify([LANG, S.trayAll, group, shown.map(j => [j.id, j.status, j.session]), list.length, Math.floor(nowMs() / 60000)]);
+  const tray = stage.querySelector(".tray"), box = tray.querySelector(".tlist");
+  if (F.traySig === sig) return; F.traySig = sig;
+  box.textContent = "";
+  const row = j => {
+    const hp = hopsOf(j), path = hp.length > 1 ? hp.map(x => wname(x.worker)).join(" → ") : wname(j.worker);
+    const mark = h("span", "mk " + stCls(j.status), null, [icon(j.status === "verified" ? "done" : j.status === "done" ? "wait" : j.status === "killed" ? "stop" : "err")]);
+    const b = btn("ti", null, () => openJob(j.id)); b.dataset.id = j.id;
+    b.append(mark, h("span", "tt", null, [h("b", "", j.name), h("span", "", firstLine(j.summary) || stLabel(j.status))]), h("span", "tw", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), h("span", "", path + " · " + ago(j.ended || j.started))]));
+    return b;
+  };
+  if (group) {
+    const order = [], by = {};
+    shown.forEach(j => { const k = j.session || ""; if (!by[k]) { by[k] = []; order.push(k); } by[k].push(j); });
+    order.forEach(k => { const s = sessionsAll().find(x => x.id === k); box.appendChild(h("div", "tgrp", s ? sessTitle(s) : (by[k][0].project || T("chat")))); by[k].forEach(j => box.appendChild(row(j))); });
+  } else shown.forEach(j => box.appendChild(row(j)));
+  if (!list.length) box.appendChild(h("div", "rest pad2", T("emptyDone")));
+  if (list.length > TRAY_MAX) box.appendChild(btn("more", S.trayAll ? T("showLess") : T("showMore", list.length - TRAY_MAX), () => { S.trayAll = !S.trayAll; render(); }));
+}
+function drawWires() {
+  const stage = document.querySelector("#v-flow .stage"); if (!stage || !stage.isConnected || S.tab !== "flow") return;
+  const svg = stage.querySelector(".wires"), top = stage.querySelector(".hops2"), labels = stage.querySelector(".wlabels"), R = stage.getBoundingClientRect();
+  [svg, top].forEach(s => { s.setAttribute("width", R.width); s.setAttribute("height", R.height); s.setAttribute("viewBox", "0 0 " + R.width + " " + R.height); s.textContent = ""; });
+  labels.textContent = "";
+  const box = e => { const r = e.getBoundingClientRect(); return { x: r.left - R.left, y: r.top - R.top, w: r.width, h: r.height, cx: r.left - R.left + r.width / 2, cy: r.top - R.top + r.height / 2 }; };
+  const defs = sv("defs"), mk = (id, cls) => { const m = sv("marker", { id, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }); m.appendChild(sv("path", { d: "M1 1L9 5L1 9", class: cls })); return m; };
+  defs.append(mk("ah", "ahp"), mk("ad", "adp")); svg.appendChild(defs); top.appendChild(defs.cloneNode(true));
+  const lead = stage.querySelector("#leadCard"); if (!lead) return;
+  const L = box(lead);
+  stage.querySelectorAll(".aic").forEach(c => {
+    const B = box(c), on = c.classList.contains("work"), y1 = L.y + L.h, y2 = B.y;
+    const p = sv("path", { d: `M${L.cx} ${y1}C${L.cx} ${(y1 + y2) / 2},${B.cx} ${(y1 + y2) / 2},${B.cx} ${y2}`, class: "wire" + (on ? " on" : "") });
+    p.style.setProperty("--c", wcol(c.dataset.w)); svg.appendChild(p);
   });
-  const H = Math.max(maxY + 36, 300);
-  svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("height", H); svg.textContent = "";
-  const defs = sv("defs"), mk = sv("marker", { id: "ar", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: "auto" });
-  mk.appendChild(sv("path", { d: "M0 0L8 4L0 8z", style: "fill:var(--mute)" })); defs.appendChild(mk); svg.appendChild(defs);
-  ws.forEach(w => {
-    svg.appendChild(sv("rect", { x: w._x - GAP / 2 + 1, y: 60, width: lw - 2, height: H - 64, rx: 8, style: "fill:" + wcol(w.id), opacity: .07 }));
-    svg.appendChild(sv("text", { x: w._x + nw / 2, y: 78, "text-anchor": "middle", "font-size": 12, "font-weight": 700, style: "fill:" + wcol(w.id) }, w.label || w.id));
+  (stage._ghosts || []).forEach(g => {
+    const to = stage.querySelector('.aic .tok[data-id="' + g.to + '"]'); if (!to || !g.from.isConnected) return;
+    const a = box(g.from), b = box(to), ca = box(g.from.closest(".aic")), cb = box(to.closest(".aic")), bot = Math.max(ca.y + ca.h, cb.y + cb.h) + 34;
+    top.appendChild(sv("path", { d: `M${a.cx} ${a.y + a.h}C${a.cx} ${bot},${b.cx} ${bot},${b.cx} ${b.y + b.h + 2}`, class: "hop", "marker-end": "url(#ah)" }));
+    const l = h("span", "hl", T("hop_" + g.oc)); l.style.left = (a.cx + b.cx) / 2 + "px"; l.style.top = bot - 8 + "px"; labels.appendChild(l);
   });
-  const groups = sv("g"), edges = sv("g"), deps = sv("g"), nodes = sv("g"), lx = W / 2;
-  svg.append(groups, edges, deps, nodes);
-  const gm = {};
-  jobs.forEach(j => { if (j.group && pos[j.id]) { const k = j.group + "|" + pos[j.id].i; (gm[k] = gm[k] || { g: j.group, ps: [] }).ps.push(pos[j.id]); } });
-  Object.values(gm).forEach(o => {
-    const x = o.ps[0].x - 4, y1 = Math.min(...o.ps.map(p => p.y)) - 14, y2 = Math.max(...o.ps.map(p => p.y)) + NH + 4;
-    groups.appendChild(sv("rect", { class: "grp", x, y: y1, width: nw + 8, height: y2 - y1, rx: 10 }));
-    groups.appendChild(sv("text", { class: "m", x: x + 6, y: y1 + 10 }, T("group") + " " + cut(o.g, 14)));
-  });
-  nodes.appendChild(sv("rect", { x: lx - 55, y: 8, width: 110, height: 30, rx: 15, style: "fill:var(--ink)" }));
-  nodes.appendChild(sv("text", { x: lx, y: 27, "text-anchor": "middle", "font-size": 12, "font-weight": 700, style: "fill:var(--bg)" }, T("lead") + " · " + cut((d.lead && d.lead.name) || "?", 10)));
-  jobs.forEach(j => {
-    const p = pos[j.id]; if (!p) return;
-    const cx = p.x + p.w / 2, my = (38 + p.y) / 2;
-    edges.appendChild(sv("path", { class: "edge" + (j.status === "running" ? " flow" : ""), d: "M" + lx + " 38C" + lx + " " + my + "," + cx + " " + my + "," + cx + " " + p.y }));
+  stage.querySelectorAll(".next .tok").forEach(q => {
+    const j = jobById(q.dataset.id); if (!j) return;
     (j.after || []).forEach(a => {
-      const q = pos[a]; if (!q) return;
-      const y1 = q.y + NH / 2, y2 = p.y + NH / 2; let sx, ex, c1, c2;
-      if (q.i === p.i) { sx = q.x; ex = p.x; c1 = sx - 26; c2 = ex - 26; }
-      else if (q.i < p.i) { sx = q.x + q.w; ex = p.x; c1 = sx + 24; c2 = ex - 24; }
-      else { sx = q.x; ex = p.x + p.w; c1 = sx - 24; c2 = ex + 24; }
-      deps.appendChild(sv("path", { class: "dep", d: "M" + sx + " " + y1 + "C" + c1 + " " + y1 + "," + c2 + " " + y2 + "," + ex + " " + y2, "marker-end": "url(#ar)" }));
+      const src = stage.querySelector('.aic .tok[data-id="' + a + '"]'); if (!src) return;
+      const A = box(src), B = box(q);
+      svg.appendChild(sv("path", { d: `M${A.cx} ${A.y + A.h}C${A.cx} ${(A.y + A.h + B.y) / 2},${B.cx} ${(A.y + A.h + B.y) / 2},${B.cx} ${B.y}`, class: "dep", "marker-end": "url(#ad)" }));
     });
   });
-  const chars = Math.floor((nw - 24) / 5.8), GL = { queued: "…", running: "▶", done: "●", verified: "✓", failed: "✕", killed: "✕", rejected: "!" };
-  jobs.forEach(j => {
-    const p = pos[j.id]; if (!p) return;
-    const c = ST_COL[j.status] || "--queued", g = sv("g", { style: "--sc:var(" + c + ")" });
-    g.appendChild(sv("title", {}, j.name + " [" + stLabel(j.status) + "]"));
-    g.appendChild(sv("rect", { class: "card" + (j.id === S.selected ? " sel" : "") + (j.status === "running" ? " run" : ""), x: p.x, y: p.y, width: p.w, height: NH, rx: 9 }));
-    g.appendChild(sv("rect", { x: p.x, y: p.y + 8, width: 3.5, height: NH - 16, rx: 2, style: "fill:var(" + c + ")" }));
-    g.appendChild(sv("text", { x: p.x + 10, y: p.y + 19, "font-size": 12, "font-weight": 700 }, cut(j.name, chars - 3)));
-    g.appendChild(sv("text", { x: p.x + p.w - 8, y: p.y + 19, "font-size": 12, "text-anchor": "end", "font-weight": 700, style: "fill:var(" + c + ")" }, GL[j.status] || "?"));
-    g.appendChild(sv("text", { class: "m", x: p.x + 10, y: p.y + 34 }, cut(j.model, chars)));
-    g.appendChild(sv("text", { class: "m", x: p.x + 10, y: p.y + 49 }, cut(stLabel(j.status) + (j.started ? " · " + fmtT(elapsed(j)) : ""), chars)));
-    g.addEventListener("click", () => { S.selected = j.id; render(); });
-    nodes.appendChild(g);
-  });
-  ws.forEach(w => { if (w._more > 0) nodes.appendChild(sv("text", { class: "m", x: w._x + nw / 2, y: maxY + 22, "text-anchor": "middle" }, T("more", w._more))); });
-  if (!jobs.length) nodes.appendChild(sv("text", { class: "m", x: W / 2, y: 120, "text-anchor": "middle" }, T("noJobs")));
 }
+
+// ---------- live view ----------
+function renderLive() {
+  const root = $("v-live"), jobs = jobsOf();
+  const sig = JSON.stringify([LANG, S.session, S.project, S.reject, workersAll().map(w => [w.id, w.available, w.cooldown_until]), jobs.map(j => [j.id, j.status, j.worker, !!(S.logs[j.id] || {}).got])]);
+  if (S.sig.live === sig) { stickFeeds(); return; }
+  S.sig.live = sig; root.textContent = "";
+  const grid = h("div", "grid");
+  workersAll().forEach(w => {
+    const mine = jobs.filter(j => j.worker === w.id), run = mine.filter(j => j.status === "running"), st = workerState(w, run.length);
+    const last = mine.filter(j => FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)))[0];
+    const p = h("div", "panel " + st.k, null, [h("div", "aih", null, [avatar(w.id, true), h("div", "", null, [h("b", "", w.label || w.id), h("span", "stw", null, [h("i", "sd"), h("span", "", st.t)])])])]);
+    p.style.setProperty("--c", wcol(w.id));
+    run.forEach(j => {
+      const bar = h("div", "bar", null, [h("i")]); bar.firstChild.style.width = Math.min(100, elapsed(j) / limitOf(j) * 100) + "%"; bar.dataset.start = j.started || ""; bar.dataset.lim = limitOf(j);
+      const head = btn("jhead", null, () => openJob(j.id));
+      head.append(h("b", "", j.name), h("span", "meta", null, [sizeTag(j), j.group ? Object.assign(h("span", "tag race", T("race")), { title: T("raceTip") }) : null, h("span", "", j.model || ""), timeLabel(j)]));
+      const L = S.logs[j.id] || {};
+      const body = L.got ? feed(j.id) : h("div", "feed quiet", null, [h("span", "pulse"), h("span", "", L.asked ? T("workingSilent") : T("starting"))]);
+      p.append(h("div", "job", null, [head, bar, body, actions(j)]));
+    });
+    if (!run.length) {
+      p.appendChild(h("div", "rest", st.k === "free" ? T("idleSub") : ""));
+      if (last) {
+        const c = h("div", "job last", null, [h("span", "lbl", T("lastJob")),
+          btn("jhead", null, () => openJob(last.id)), h("p", "sum", last.summary || T("noSummary")), actions(last)]);
+        c.children[1].append(h("b", "", last.name), h("span", "st " + stCls(last.status), stLabel(last.status)));
+        p.appendChild(c);
+      }
+    }
+    grid.appendChild(p);
+  });
+  root.appendChild(grid);
+  const q = jobs.filter(j => j.status === "queued");
+  if (q.length) root.appendChild(h("div", "next", null, [h("span", "lbl", T("upNext"))].concat(q.map(token))));
+  // what happened
+  const names = {}; jobsAll().forEach(j => { names[j.id] = j; });
+  const evs = ((S.state.events) || []).filter(e => !names[e.job] || ((!S.project || names[e.job].project === S.project) && (!S.session || names[e.job].session === S.session)))
+    .slice().sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 8);
+  const el = h("div", "events", null, [h("div", "lbl", T("events"))]);
+  evs.forEach(e => el.appendChild(h("div", "ev " + (e.kind || ""), null, [h("time", "", hhmm(e.t)), h("span", "", null, [names[e.job] ? h("b", "", names[e.job].name) : null, h("span", "", e.text || "")])])));
+  if (!evs.length) el.appendChild(h("div", "rest", T("noEvents")));
+  root.appendChild(el);
+  stickFeeds();
+}
+function stickFeeds() { Object.keys(S.feeds).forEach(id => { const f = S.feeds[id]; if (f.isConnected && f.dataset.stick !== "0") f.scrollTop = f.scrollHeight; }); }
+function tick() { // live timers without a full render
+  const upd = (e, fn) => { const st = Date.parse(e.dataset.start); if (isFinite(st)) fn((nowMs() - st) / 1000, +e.dataset.lim); };
+  document.querySelectorAll(".tm[data-start]").forEach(e => upd(e, (el, lim) => { e.textContent = fmtT(el) + " / " + fmtT(lim); }));
+  document.querySelectorAll(".rf[data-start]").forEach(e => upd(e, (el, lim) => { e.setAttribute("stroke-dashoffset", (e.dataset.c * (1 - Math.min(1, el / lim))).toFixed(1)); }));
+  document.querySelectorAll(".bar[data-start]").forEach(e => upd(e, (el, lim) => { e.firstChild.style.width = Math.min(100, el / lim * 100) + "%"; e.classList.toggle("hot", el > lim); }));
+}
+
+// ---------- history view ----------
+function renderHistory() {
+  const root = $("v-history"), f = S.hf;
+  const sig = JSON.stringify([LANG, S.session, S.project, f, jobsOf().map(j => [j.id, j.status, j.worker, (j.hops || []).length])]);
+  if (S.sig.history === sig) return;
+  S.sig.history = sig; root.textContent = "";
+  const seg = h("div", "seg");
+  [["all", "fAll"], ["running", "fRunning"], ["waiting", "fWaiting"], ["done", "fDone"], ["problems", "fProblems"]].forEach(([k, l]) => seg.appendChild(btn(f.st === k ? "on" : "", T(l), () => { f.st = k; render(); })));
+  const ai = h("select"); [["", T("allAIs")]].concat(workersAll().map(w => [w.id, w.label || w.id])).forEach(([v, l]) => { const o = h("option", "", l); o.value = v; ai.appendChild(o); }); ai.value = f.ai;
+  ai.onchange = () => { f.ai = ai.value; ai.blur(); render(); };
+  const pr = h("select"), ps = [...new Set(jobsAll().map(j => j.project).filter(Boolean))].sort();
+  [["", T("allProjects")]].concat(ps.map(p => [p, p])).forEach(([v, l]) => { const o = h("option", "", l); o.value = v; pr.appendChild(o); }); pr.value = S.project;
+  pr.onchange = () => { S.project = pr.value; pr.blur(); render(); };
+  const q = h("input", "search"); q.type = "search"; q.placeholder = T("search"); q.value = f.q;
+  q.oninput = () => { f.q = q.value; S.sig.history = ""; const pos = q.selectionStart; q.blur(); render(); const n = root.querySelector(".search"); n.focus(); n.setSelectionRange(pos, pos); };
+  root.appendChild(h("div", "filters", null, [seg, ai, ps.length > 1 ? pr : null, q]));
+  const match = j => (f.st === "all" || (f.st === "running" && j.status === "running") || (f.st === "waiting" && j.status === "queued") || (f.st === "done" && ["done", "verified"].includes(j.status)) || (f.st === "problems" && PROBLEM.includes(j.status)))
+    && (!f.ai || hopsOf(j).some(x => x.worker === f.ai)) && (!f.q || (j.name + " " + (j.summary || "")).toLowerCase().includes(f.q.toLowerCase()));
+  const jobs = jobsOf().filter(match).sort((a, b) => String(b.created || b.started || "").localeCompare(String(a.created || a.started || "")));
+  if (!jobs.length) { root.appendChild(h("div", "empty", null, [h("b", "", T("emptyHistory")), h("span", "", T("emptyHistoryHow"))])); return; }
+  const tb = h("table", "hist"), hr = h("tr");
+  [["cStatus", ""], ["cJob", ""], ["cAI", ""], ["cSize", "opt"], ["cTime", "opt"], ["cWhen", ""], ["cSummary", "wide"]].forEach(([k, c]) => hr.appendChild(h("th", c, T(k))));
+  tb.appendChild(h("thead", "", null, [hr]));
+  const body = h("tbody");
+  jobs.forEach(j => {
+    const who = h("td", "who"); hopsOf(j).forEach((x, i) => { if (i) who.append(h("span", "arr", "→")); const n = h("span", "wn", wname(x.worker)); n.style.color = wcol(x.worker); n.title = [x.model, x.outcome ? T("oc_" + ocKey(x.outcome)) : "", x.note].filter(Boolean).join(" · "); who.appendChild(n); });
+    if (!j.worker && !hopsOf(j).length) who.textContent = "—";
+    const sz = h("td", "opt", tierTxt(j)); sz.title = T("tierTip_" + j.tier);
+    const tr = h("tr", j.id === S.selected ? "sel" : "", null, [h("td", "", null, [h("span", "st " + stCls(j.status), stLabel(j.status))]), h("td", "jn", null, [h("b", "", j.name), h("span", "", j.project || "")]), who, sz,
+      h("td", "opt", j.started ? fmtT(elapsed(j)) : "—"), h("td", "when", ago(j.created || j.started)), h("td", "wide sum", cut(j.summary || "", 90))]);
+    tr.onclick = () => openJob(j.id);
+    body.appendChild(tr);
+  });
+  tb.appendChild(body); root.appendChild(h("div", "card tblwrap", null, [tb]));
+}
+
+// ---------- details drawer: the whole path of one job ----------
+function openJob(id) { S.selected = id; S.sig.history = ""; loadSteps(id); render(); }
+async function loadSteps(id) {
+  const j = jobById(id); if (!j || !j.started) return;
+  const D = S.dlog[id] || (S.dlog[id] = { lines: [], at: 0 });
+  if (D.busy || (D.at && j.status !== "running" && FINAL.includes(j.status))) return;
+  D.busy = true;
+  try { const r = await api("GET", "/api/log?id=" + encodeURIComponent(id) + "&from=0"); D.lines = String(r.text || "").split("\n").map(cleanLine).filter(Boolean); D.at = Date.now(); } catch (e) {}
+  D.busy = false;
+  if (S.selected === id) { $("drawer").dataset.sig = ""; renderDrawer(); }
+}
+function timeline(j) {
+  const it = [], add = (t, title, sub, kind, col) => it.push({ t, title, sub, kind, col });
+  const h0 = (j.hops || [])[0], made = h0 && h0.started && (!j.created || h0.started < j.created) ? h0.started : j.created;
+  add(made, T("tl_created"), [tierTxt(j), j.retry_of ? T("tl_retryOf", (jobById(j.retry_of) || {}).name || j.retry_of) : ""].filter(Boolean).join(" · "), "base");
+  (j.after || []).forEach(a => { const d = jobById(a); add(d && d.ended, T("tl_waited", d ? d.name : a), "", "base"); });
+  const hp = hopsOf(j), evs = ((S.state && S.state.events) || []).filter(e => e.job === j.id && e.kind !== "end" && e.kind !== "verify" && !(e.kind === "note" && /^queued/i.test(e.text || ""))).sort((a, b) => String(a.t).localeCompare(String(b.t)));
+  if (Array.isArray(j.hops) && j.hops.length || !evs.length) {
+    hp.forEach((x, i) => {
+      add(x.started || (i === hp.length - 1 ? j.started : null), T("tl_started", wname(x.worker)), x.model || "", "start", wcol(x.worker));
+      if (i < hp.length - 1) { add(x.ended, wname(x.worker) + " " + T("oc_" + ocKey(x.outcome)), x.note || "", "warn"); add(null, T("tl_moved", wname(hp[i + 1].worker)), "", "move", wcol(hp[i + 1].worker)); }
+    });
+  } else evs.forEach(e => add(e.t, e.text || e.kind, "", e.kind === "fallback" ? "warn" : e.kind === "start" ? "start" : "base", e.kind === "start" ? wcol(j.worker) : ""));
+  const steps = j.status === "running" && S.feeds[j.id] ? [...S.feeds[j.id].querySelectorAll(".fl")].map(e => e.textContent) : ((S.dlog[j.id] || {}).lines || []);
+  if (steps.length) it.push({ steps: steps.slice(-15) });
+  if (j.status === "running") add(null, T("st_running"), timeTxt(j), "now", wcol(j.worker));
+  else if (j.ended) add(j.ended, j.status === "killed" ? T("st_killed") : j.status === "failed" ? T("st_failed") : T("tl_finished"), j.started ? T("tl_took", fmtT(elapsed(j))) : "", j.status === "failed" || j.status === "killed" ? "bad" : "ok");
+  if (j.status === "verified" || j.status === "rejected") add(null, stLabel(j.status), j.verify_note || "", j.status === "verified" ? "ok" : "bad");
+  return it;
+}
+const timeTxt = j => fmtT(elapsed(j)) + " / " + fmtT(limitOf(j));
 function renderDrawer() {
-  const box = $("drawer"), j = (S.tab === "board" || S.tab === "tree") && jobById(S.selected);
-  if (!j) { box.className = ""; box.textContent = ""; return; }
-  box.className = "open"; box.textContent = "";
-  const x = h("button", "x", "×"); x.type = "button"; x.title = T("close"); x.onclick = () => { S.selected = null; render(); };
-  const st = h("span", "pill st", stLabel(j.status)); st.style.setProperty("--sc", "var(" + (ST_COL[j.status] || "--queued") + ")");
-  box.appendChild(h("h4", "", j.name, [st, x]));
-  const kv = (a, b) => { if (b) box.appendChild(h("div", "kv", null, [h("span", "", a), h("span", "", b)])); };
-  const t = j.tokens || {};
-  kv("id", j.id + " · " + j.project); kv(T("worker"), j.worker + " · " + (j.model || "") + " · " + j.tier);
-  kv(T("elapsed"), fmtT(elapsed(j)));
-  kv(T("tokens"), T("inTok") + " " + fmtN(t.input) + " / " + T("outTok") + " " + fmtN(t.output) + " / " + T("total") + " " + fmtN(t.total));
-  if ((j.after || []).length) kv(T("after"), j.after.join(", "));
-  if (j.group) kv(T("group"), j.group);
-  if ((j.tries || []).length) kv(T("tries"), j.tries.map(x => typeof x === "string" ? x : [x.worker, x.model || x.status].filter(Boolean).join(":")).join(" \u2192 "));
-  kv(T("verifyNote"), j.verify_note); kv(T("warning"), j.warning);
-  const links = (label, ids) => {
-    if (!ids.length) return;
-    const row = h("div", "kv", null, [h("span", "", label)]), c = h("span", "lnks");
-    ids.forEach(id => { const o = jobById(id), b = h("button", "lnk", o ? o.name : id); b.type = "button"; b.onclick = () => { S.selected = id; render(); }; c.appendChild(b); });
-    row.appendChild(c); box.appendChild(row);
-  };
-  links(T("dependsOn"), j.after || []);
-  links(T("neededBy"), jobsAll().filter(x => (x.after || []).includes(j.id)).map(x => x.id));
-  if (j.retry_of) links(T("retryOf"), [j.retry_of]);
-  links(T("retriedBy"), jobsAll().filter(x => x.retry_of === j.id).map(x => x.id));
-  if ((j.changed || []).length) {
-    box.appendChild(h("div", "lbl", T("changed") + " (" + j.changed.length + ")"));
-    const ul = h("ul", "files"); j.changed.forEach(f => ul.appendChild(h("li", "", f))); box.appendChild(ul);
-  }
-  box.appendChild(h("p", "", j.summary || T("noSummary")));
+  const box = $("drawer"), j = jobById(S.selected);
+  if (!j || S.tab === "stats" || S.tab === "settings") { box.className = ""; box.textContent = ""; box.dataset.sig = ""; return; }
+  const D = S.dlog[j.id] || {}, sig = JSON.stringify([LANG, j, S.reject[j.id], D.at, j.status === "running" && S.feeds[j.id] ? S.feeds[j.id].childNodes.length : 0]);
+  if (box.dataset.sig === sig && box.className === "open") return;
+  const sc = box.scrollTop;
+  box.dataset.sig = sig; box.className = "open"; box.textContent = "";
+  const x = btn("x", "×", () => { S.selected = null; S.sig = {}; render(); }, T("close"));
+  box.appendChild(h("div", "dh", null, [h("div", "", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), h("h3", "", j.name)]), x]));
+  box.appendChild(h("p", "sum", j.summary || T("noSummary")));
   box.appendChild(actions(j));
+  const sec = (title, kid) => { if (kid) box.appendChild(h("div", "sec", null, [h("div", "lbl", title), kid])); };
+  const ol = h("ol", "tl"); let prev = null;
+  timeline(j).forEach(e => {
+    if (e.steps) { const ul = h("ul", "steps"); e.steps.forEach(s => ul.appendChild(h("li", "", null, [h("span", "fi", null, [icon(lineKind(s))]), richText(s)]))); ol.appendChild(h("li", "tls", null, [h("i", "tdot"), h("div", "", null, [h("b", "", T("tl_steps")), ul])])); return; }
+    const t = e.t && Date.parse(e.t), gap = t && prev ? (t - prev) / 1000 : null; if (t) prev = t;
+    const dot = h("i", "tdot " + e.kind); if (e.col) dot.style.setProperty("--c", e.col);
+    ol.appendChild(h("li", "", null, [dot, h("div", "", null, [h("div", "tlh", null, [h("b", "", e.title), h("time", "", (t ? hhmm(e.t) : "") + (gap > 5 ? "  +" + fmtT(gap) : ""))]), e.sub ? h("span", "", e.sub) : null])]));
+  });
+  sec(T("path"), ol);
+  const links = ids => { if (!ids.length) return null; const c = h("div", "lnks"); ids.forEach(id => { const o = jobById(id); c.appendChild(btn("lnk", o ? o.name : id, () => openJob(id))); }); return c; };
+  sec(T("neededBy"), links(jobsAll().filter(y => (y.after || []).includes(j.id)).map(y => y.id)));
+  sec(T("retriedBy"), links(jobsAll().filter(y => y.retry_of === j.id).map(y => y.id)));
+  if (j.warning) sec(T("warning"), h("p", "", j.warning));
+  if ((j.changed || []).length) { const ul = h("ul", "files"); j.changed.forEach(f => ul.appendChild(h("li", "", null, [h("code", "", f)]))); sec(T("files") + " · " + j.changed.length, ul); }
+  const t = j.tokens || {}, kv = h("dl", "kv");
+  [[T("cSize"), tierTxt(j)], [T("model2"), j.model], [T("tokens"), t.total ? fmtN(t.total) : ""], [T("project"), j.project], [T("id"), j.id]].forEach(([a, b]) => { if (b) kv.append(h("dt", "", a), h("dd", "", b)); });
+  sec(T("details"), kv);
+  box.scrollTop = sc;
 }
 
 // ---------- stats view ----------
 function renderStats() {
   const root = $("v-stats"), t = S.state.totals || {}, st = S.stats || { rows: [], suggestions: [] };
+  const sig = JSON.stringify([LANG, t, st]); if (S.sig.stats === sig) return; S.sig.stats = sig;
   root.textContent = "";
-  const tile = (cls, n, l) => h("div", "tile " + cls, null, [h("div", "n", n), h("div", "lbl", l)]);
-  const sr = t.success_rate;
-  root.appendChild(h("div", "hero", null, [tile("big", fmtN(t.offloaded_tokens), T("offloaded")),
-    tile("", sr == null ? "–" : Math.round(sr * (sr <= 1 ? 100 : 1)) + "%", T("success")), tile("", t.runs_today == null ? "–" : String(t.runs_today), T("runsToday"))]));
-  const tb = h("table"), hr = h("tr");
+  const tile = (n, l, sub) => h("div", "card tile", null, [h("div", "n", n), h("div", "tl", l), sub ? h("div", "ts", sub) : null]);
+  const pct = v => v == null ? "–" : Math.round(v * (v <= 1 ? 100 : 1)) + "%";
+  root.appendChild(h("div", "tiles", null, [tile(fmtN(t.offloaded_tokens), T("offloaded"), T("offloadedSub")), tile(pct(t.success_rate), T("success")), tile(t.runs_today == null ? "–" : String(t.runs_today), T("runsToday"))]));
+  const tb = h("table", "hist"), hr = h("tr");
   ["worker", "model", "runs", "ok", "rate", "avgTime", "avgTok"].forEach(k => hr.appendChild(h("th", "", T(k))));
   tb.appendChild(h("thead", "", null, [hr]));
   const body = h("tbody");
-  (st.rows || []).forEach(r => {
-    const w = h("td", "", r.worker); w.style.color = wcol(r.worker); w.style.fontWeight = 700;
-    const rate = r.rate == null ? "–" : Math.round(r.rate * (r.rate <= 1 ? 100 : 1)) + "%";
-    body.appendChild(h("tr", "", null, [w, h("td", "", r.model), h("td", "", String(r.runs)), h("td", "", String(r.ok)), h("td", "", rate), h("td", "", fmtT(r.avg_seconds)), h("td", "", fmtN(r.avg_tokens))]));
-  });
+  (st.rows || []).forEach(r => { const w = h("td", "", null, [avatar(r.worker), h("b", "", " " + wname(r.worker))]);
+    body.appendChild(h("tr", "", null, [w, h("td", "", r.model), h("td", "", String(r.runs)), h("td", "", String(r.ok)), h("td", "", pct(r.rate)), h("td", "", fmtT(r.avg_seconds)), h("td", "", fmtN(r.avg_tokens))])); });
   if (!(st.rows || []).length) { const td = h("td", "", T("noStats")); td.colSpan = 7; body.appendChild(h("tr", "", null, [td])); }
-  tb.appendChild(body);
-  root.appendChild(h("div", "tbl", null, [tb]));
-  const ul = h("ul");
-  (st.suggestions || []).forEach(x => ul.appendChild(h("li", "", x)));
-  root.appendChild(h("div", "sugg", null, [h("h3", "", T("suggestions")), (st.suggestions || []).length ? ul : h("span", "", T("noSugg"))]));
-}
-
-// ---------- tree view ----------
-function renderTree() {
-  const root = $("v-tree"); root.textContent = "";
-  const jobs = jobsOf().slice().sort((a, b) => String(a.created || a.started || "").localeCompare(String(b.created || b.started || "")));
-  const cb = h("input"); cb.type = "checkbox"; cb.checked = S.compact;
-  cb.onchange = () => { S.compact = cb.checked; try { localStorage.setItem("tb_compact", cb.checked ? "1" : "0"); } catch (e) {} render(); };
-  root.appendChild(h("div", "tbar", null, [h("label", "tcomp", null, [cb, h("span", "", T("compact"))]),
-    h("span", "tleg", T("after") + " \u2193   - - " + T("retryLbl") + "   [ ] " + T("group") + "   \u00b7 " + jobs.length + " " + T("jobs"))]));
-  if (!jobs.length) { root.appendChild(h("div", "sugg", T("treeEmpty"))); return; }
-  const bySess = !S.session, ss = sessionsAll(), ws = (S.state.workers || []);
-  const keyOf = j => bySess ? (j.session || (j.project ? "p:" + j.project : "")) : (j.worker || "");
-  const present = [...new Set(jobs.map(keyOf))], order = bySess ? ss.map(x => x.id) : ws.map(w => w.id);
-  const lanes = order.filter(k => present.includes(k)).concat(present.filter(k => !order.includes(k)));
-  const laneInfo = k => {
-    if (bySess) {
-      const x = ss.find(y => y.id === k);
-      if (x) return { name: sessTitle(x), sub: [x.app, x.lead].filter(Boolean).join(" \u00b7 "), col: COL[x.lead] || "var(--mute)" };
-      return { name: k.indexOf("p:") === 0 ? k.slice(2) : T("noSession"), sub: "", col: "var(--mute)" };
-    }
-    const w = ws.find(y => y.id === k); return { name: w ? (w.label || w.id) : T("queue"), sub: "", col: wcol(k) };
-  };
-  const c = S.compact, NH2 = c ? 26 : 46, RG = c ? 8 : 20, top = 58, side = 26;
-  const avail = Math.max(300, (root.clientWidth || 600) - 4);
-  const laneW = Math.min(620, Math.max(300, Math.floor(avail / lanes.length)));
-  const pos = {}, races = [], laneEnd = [], inner = laneW - side - 14;
-  lanes.forEach((k, li) => {
-    const rows = [], rowOf = {}, lx = li * laneW;
-    jobs.filter(j => keyOf(j) === k).forEach(j => {
-      if (j.group && rowOf[j.group] != null && rows[rowOf[j.group]].length < 3) { rows[rowOf[j.group]].push(j); return; }
-      rows.push([j]); if (j.group) rowOf[j.group] = rows.length - 1;
-    });
-    let y = top;
-    rows.forEach((r, ri) => {
-      const n = r.length, nw = Math.floor((inner - (n - 1) * 8) / n);
-      if (n > 1) y += 14;
-      r.forEach((j, ci) => { pos[j.id] = { x: lx + side + ci * (nw + 8), y, w: nw, li, row: ri, col: ci, n }; });
-      if (n > 1) races.push({ g: r[0].group, x: lx + side - 4, y: y - 14, w: inner + 8, h: NH2 + 18 });
-      y += NH2 + RG;
-    });
-    laneEnd[li] = y;
-  });
-  const W = laneW * lanes.length, H = Math.max.apply(null, laneEnd) + 8;
-  const svg = sv("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H }); svg.style.width = W + "px";
-  const mk = (id, col) => { const m = sv("marker", { id, viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: "auto" }); m.appendChild(sv("path", { d: "M0 0L8 4L0 8z", style: "fill:" + col })); return m; };
-  const defs = sv("defs"); defs.append(mk("ta", "var(--mute)"), mk("tr", "var(--claude)")); svg.appendChild(defs);
-  lanes.forEach((k, li) => {
-    const inf = laneInfo(k), cx = li * laneW + laneW / 2;
-    svg.appendChild(sv("rect", { x: li * laneW + 3, y: 4, width: laneW - 6, height: H - 8, rx: 10, style: "fill:" + inf.col, opacity: .06 }));
-    svg.appendChild(sv("text", { x: cx, y: 26, "text-anchor": "middle", "font-size": 13, "font-weight": 700, style: "fill:" + inf.col }, cut(inf.name, Math.floor(laneW / 8))));
-    if (inf.sub) svg.appendChild(sv("text", { class: "m", x: cx, y: 42, "text-anchor": "middle" }, cut(inf.sub, Math.floor(laneW / 6))));
-  });
-  const gG = sv("g"), rG = sv("g"), eG = sv("g"), nG = sv("g"); svg.append(gG, rG, eG, nG);
-  races.forEach(r => {
-    gG.appendChild(sv("rect", { class: "grp", x: r.x, y: r.y, width: r.w, height: r.h, rx: 8 }));
-    gG.appendChild(sv("text", { class: "m", x: r.x + 6, y: r.y + 10 }, T("group") + " " + cut(r.g, 16)));
-  });
-  // rail per lane
-  lanes.forEach((k, li) => {
-    const ps = jobs.filter(j => keyOf(j) === k).map(j => pos[j.id]), rx = li * laneW + 12;
-    const ys = ps.map(p => p.y + NH2 / 2);
-    rG.appendChild(sv("line", { class: "rail", x1: rx, x2: rx, y1: Math.min.apply(null, ys), y2: Math.max.apply(null, ys) }));
-    ps.forEach(p => { if (p.col === 0) rG.appendChild(sv("line", { class: "rail", x1: rx, x2: p.x, y1: p.y + NH2 / 2, y2: p.y + NH2 / 2 })); else rG.appendChild(sv("line", { class: "rail dsh", x1: p.x - 8, x2: p.x, y1: p.y + NH2 / 2, y2: p.y + NH2 / 2 })); });
-  });
-  const lbl = (x, y, t, retry) => eG.appendChild(sv("text", { class: "m el" + (retry ? " rl" : ""), x, y }, t));
-  const edge = (a, b, retry) => {
-    const p = pos[a], q = pos[b]; if (!p || !q) return;
-    const pc = p.y + NH2 / 2, qc = q.y + NH2 / 2, cls = retry ? "tedge retry" : "tedge", mkr = retry ? "url(#tr)" : "url(#ta)", t = retry ? T("retryLbl") : T("after");
-    if (p.li === q.li) {
-      if (!retry && q.row === p.row + 1 && p.n === 1 && q.n === 1) {
-        const x = p.x + 16; eG.appendChild(sv("path", { class: cls, d: "M" + x + " " + (p.y + NH2) + "V" + q.y, "marker-end": mkr })); if (!c) lbl(x + 5, (p.y + NH2 + q.y) / 2 + 3, t);
-      } else {
-        const rx = p.li * laneW + 12 - (retry ? 0 : 7), my = (pc + qc) / 2;
-        eG.appendChild(sv("path", { class: cls, d: "M" + p.x + " " + pc + "C" + (rx - 12) + " " + pc + "," + (rx - 12) + " " + qc + "," + q.x + " " + qc, "marker-end": mkr }));
-        if (!c) lbl(rx + 4, my + 3, t, retry);
-      }
-    } else {
-      const right = q.li > p.li, sx = right ? p.x + p.w : p.x, ex = right ? q.x - 2 : q.x + q.w + 2, mx = (sx + ex) / 2;
-      eG.appendChild(sv("path", { class: cls, d: "M" + sx + " " + pc + "C" + mx + " " + pc + "," + mx + " " + qc + "," + ex + " " + qc, "marker-end": mkr }));
-      if (!c) lbl(mx + 3, (pc + qc) / 2, t, retry);
-    }
-  };
-  jobs.forEach(j => { (j.after || []).forEach(a => edge(a, j.id, false)); if (j.retry_of) edge(j.retry_of, j.id, true); });
-  const byId = {}; jobsAll().forEach(j => { byId[j.id] = j; });
-  jobs.forEach(j => {
-    const p = pos[j.id], col = "var(" + (ST_COL[j.status] || "--queued") + ")", g = sv("g", { style: "--sc:" + col }), cy = p.y + NH2 / 2;
-    g.appendChild(sv("title", {}, j.name + " [" + stLabel(j.status) + "]"));
-    g.appendChild(sv("rect", { class: "card" + (j.id === S.selected ? " sel" : "") + (j.status === "running" ? " run" : ""), x: p.x, y: p.y, width: p.w, height: NH2, rx: 7 }));
-    g.appendChild(sv("rect", { x: p.x, y: p.y + 4, width: 3.5, height: NH2 - 8, rx: 2, style: "fill:" + wcol(j.worker) }));
-    g.appendChild(sv("circle", { class: j.status === "running" ? "pdot" : "", cx: p.x - (p.col === 0 ? p.x - (p.li * laneW + 12) : 8), cy, r: 4.5, style: "fill:" + col }));
-    const st = stLabel(j.status), cw = c ? 0 : st.length * 5.6 + 12, chars = Math.floor((p.w - 18 - cw) / 6.2);
-    g.appendChild(sv("text", { x: p.x + 11, y: c ? cy + 4 : p.y + 17, "font-size": 12, "font-weight": 700 }, cut(j.name, chars)));
-    if (!c) {
-      g.appendChild(sv("rect", { class: "chip2", x: p.x + p.w - cw - 6, y: p.y + 6, width: cw, height: 15, rx: 7.5, style: "stroke:" + col }));
-      g.appendChild(sv("text", { x: p.x + p.w - cw / 2 - 6, y: p.y + 17, "text-anchor": "middle", "font-size": 9.5, "font-weight": 700, style: "fill:" + col }, st));
-      const tk = (j.tokens || {}).total || 0, nf = (j.changed || []).length, sub = j.subagents && j.subagents !== "off" ? "\u26a1" + (j.max_subagents ? "\u2264" + j.max_subagents : j.subagents) : "";
-      let l2;
-      if (j.status === "queued") { const w0 = (j.after || []).map(a => byId[a] ? byId[a].name : a); l2 = w0.length ? T("waitingName", w0[0] + (w0.length > 1 ? " +" + (w0.length - 1) : "")) : st; }
-      else l2 = [j.model, j.started ? fmtT(elapsed(j)) : "", tk ? fmtN(tk) : "", nf ? nf + " \u2263" : "", sub].filter(Boolean).join(" \u00b7 ");
-      g.appendChild(sv("text", { class: "m", x: p.x + 11, y: p.y + 35 }, cut(l2, Math.floor((p.w - 16) / 5.2))));
-    }
-    g.addEventListener("click", () => { S.selected = j.id; render(); });
-    nG.appendChild(g);
-  });
-  const wrap = h("div", "tree"); wrap.appendChild(svg); root.appendChild(wrap);
+  tb.appendChild(body); root.appendChild(h("div", "card tblwrap", null, [tb]));
+  const ul = h("ul", "tips"); (st.suggestions || []).forEach(x => ul.appendChild(h("li", "", x)));
+  root.appendChild(h("div", "card pad", null, [h("div", "lbl", T("suggestions")), (st.suggestions || []).length ? ul : h("span", "", T("noSugg"))]));
 }
 
 // ---------- settings view ----------
 const saveTimers = {};
 async function saveSettings(body, key) {
-  S.saveMsg[key] = { t: "\u2026" };
+  S.saveMsg[key] = { t: "…" };
   try {
     const r = await api("POST", "/api/settings", body);
     if (r && r.error) throw new Error(r.error);
     if (r && r.workers) S.settings = r;
-    S.saveMsg[key] = { t: "\u2713 " + T("saved"), ok: true };
+    S.saveMsg[key] = { t: "✓ " + T("saved"), ok: true };
     setTimeout(() => { if (S.saveMsg[key] && S.saveMsg[key].ok) { delete S.saveMsg[key]; render(); } }, 2000);
   } catch (e) { S.saveMsg[key] = { t: T("saveError") + ": " + (e.message || e) }; }
   render();
 }
 function renderSettings() {
-  const root = $("v-settings"); root.textContent = "";
-  const st = S.settings;
-  if (!st) { root.appendChild(h("div", "sugg", T("noSettings"))); return; }
-  const speeds = [["fast", "speedFast", "speedFastD"], ["normal", "speedNormal", "speedNormalD"], ["auto", "speedAuto", "speedAutoD"]];
+  const root = $("v-settings"), st = S.settings;
+  const sig = JSON.stringify([LANG, st, S.saveMsg]); if (S.sig.settings === sig) return; S.sig.settings = sig;
+  root.textContent = "";
+  if (!st) { root.appendChild(h("div", "empty", null, [h("b", "", T("noSettings"))])); return; }
+  root.appendChild(h("h2", "", T("speed")));
   const cards = h("div", "speeds");
-  speeds.forEach(([k, a, b]) => {
-    const c = h("button", "speed" + (st.speed === k ? " on" : ""), null, [h("b", "", T(a)), h("span", "", T(b))]); c.type = "button";
-    c.onclick = () => { st.speed = k; Object.keys(st.workers || {}).forEach(w => { st.workers[w] = Object.assign({}, PRESETS[k]); }); render(); saveSettings({ speed: k }, "speed"); };
-    cards.appendChild(c);
+  [["fast", "speedFast", "speedFastD"], ["normal", "speedNormal", "speedNormalD"], ["auto", "speedAuto", "speedAutoD"]].forEach(([k, a, b]) => {
+    const c = btn("card speed" + (st.speed === k ? " on" : ""), null, () => { st.speed = k; Object.keys(st.workers || {}).forEach(w => { st.workers[w] = Object.assign({}, PRESETS[k]); }); render(); saveSettings({ speed: k }, "speed"); });
+    c.append(h("i", "radio"), h("b", "", T(a)), h("span", "", T(b))); cards.appendChild(c);
   });
-  root.appendChild(h("h3", "", T("speed")));
   root.appendChild(cards);
   const sm = S.saveMsg.speed; if (sm) root.appendChild(h("div", "save" + (sm.ok ? " ok" : " err"), sm.t));
-  root.appendChild(h("h3", "", T("perWorker")));
-  const rows = h("div", "wrows");
-  ((S.state && S.state.workers) || []).forEach(wk => {
+  root.appendChild(h("h2", "", T("perWorker")));
+  const rows = h("div", "card wrows");
+  workersAll().forEach(wk => {
     const cfg = (st.workers || {})[wk.id]; if (!cfg) return;
     const push = () => { clearTimeout(saveTimers[wk.id]); saveTimers[wk.id] = setTimeout(() => saveSettings({ worker: wk.id, subagents: cfg.subagents, max_subagents: cfg.max_subagents, max_parallel: cfg.max_parallel }, wk.id), 400); };
     const seg = h("div", "seg");
-    ["off", "auto", "on"].forEach(m => { const b = h("button", cfg.subagents === m ? "on" : "", T("sub_" + m)); b.type = "button"; b.onclick = () => { cfg.subagents = m; if (m === "off") cfg.max_subagents = 0; else if (!cfg.max_subagents) cfg.max_subagents = 3; render(); push(); }; seg.appendChild(b); });
+    ["off", "auto", "on"].forEach(m => seg.appendChild(btn(cfg.subagents === m ? "on" : "", T("sub_" + m), () => { cfg.subagents = m; if (m === "off") cfg.max_subagents = 0; else if (!cfg.max_subagents) cfg.max_subagents = 3; render(); push(); })));
     const stepper = (val, min, max, set, disabled) => {
-      const m = h("button", "", "\u2212"), p = h("button", "", "+"), n = h("span", "", String(val)); m.type = p.type = "button";
+      const m = btn("", "−", () => { set(val - 1); render(); push(); }), p = btn("", "+", () => { set(val + 1); render(); push(); });
       m.disabled = disabled || val <= min; p.disabled = disabled || val >= max;
-      m.onclick = () => { set(val - 1); render(); push(); }; p.onclick = () => { set(val + 1); render(); push(); };
-      return h("div", "step" + (disabled ? " dis" : ""), null, [m, n, p]);
+      return h("div", "step" + (disabled ? " dis" : ""), null, [m, h("span", "", String(val)), p]);
     };
-    const row = h("div", "wrow", null, [
-      h("b", "wn", wk.label || wk.id),
+    const row = h("div", "wrow", null, [h("div", "wn", null, [avatar(wk.id, true), h("b", "", wk.label || wk.id)]),
       h("div", "fld", null, [h("span", "lbl", T("subagents")), seg]),
       h("div", "fld", null, [h("span", "lbl", T("maxSub")), stepper(cfg.max_subagents, 0, 16, v => { cfg.max_subagents = v; }, cfg.subagents === "off")]),
       h("div", "fld", null, [h("span", "lbl", T("maxPar")), stepper(cfg.max_parallel, 1, 8, v => { cfg.max_parallel = v; }, false)])]);
     const m = S.saveMsg[wk.id]; if (m) row.appendChild(h("span", "save" + (m.ok ? " ok" : " err"), m.t));
-    row.style.setProperty("--c", wcol(wk.id));
     rows.appendChild(row);
   });
   root.appendChild(rows);
@@ -684,11 +811,11 @@ function renderSettings() {
 // ---------- main render ----------
 function render() {
   if (!S.state) return;
-  renderChrome(); renderSessions(); renderProject(); renderFooter();
+  renderChrome(); renderSide();
   if (editing()) return; // never rebuild under a focused input
-  if (S.tab === "watch") renderWatch();
-  else if (S.tab === "board") renderBoard();
-  else if (S.tab === "tree") renderTree();
+  if (S.tab === "live") renderLive();
+  else if (S.tab === "flow") renderFlow();
+  else if (S.tab === "history") renderHistory();
   else if (S.tab === "stats") renderStats();
   else renderSettings();
   renderDrawer();
@@ -700,19 +827,25 @@ function render() {
   S.demo = q.get("demo") === "1";
   let tab = q.get("tab");
   try { if (!tab) tab = localStorage.getItem("tb_tab"); } catch (e) {}
-  S.tab = TABS.includes(tab) ? tab : "watch";
+  tab = OLD_TAB[tab] || tab;
+  S.tab = TABS.includes(tab) ? tab : "flow";
   document.documentElement.lang = LANG;
-  try { S.session = localStorage.getItem("tb_session") || ""; S.compact = localStorage.getItem("tb_compact") === "1"; } catch (e) {}
+  try { S.session = localStorage.getItem("tb_session") || ""; S.side = localStorage.getItem("tb_side") !== "0"; } catch (e) {}
   if (q.get("session") != null) S.session = q.get("session");
-  if (q.get("compact") === "1") S.compact = true;
-  try { S.feedOpen = localStorage.getItem("tb_feed") === "1"; } catch (e) {}
-  $("feedTg").onclick = () => { S.feedOpen = !S.feedOpen; try { localStorage.setItem("tb_feed", S.feedOpen ? "1" : "0"); } catch (e) {} render(); };
-  $("ssel").onchange = e => setSession(e.target.value);
-  initNotif();
-  $("proj").onchange = e => { S.project = e.target.value; render(); };
+  if (q.get("side") != null) { S.side = q.get("side") !== "0"; S.sideOpen = q.get("side") === "1"; }
+  try { S.notif = "Notification" in window && Notification.permission === "granted"; } catch (e) { S.notif = false; }
+  $("sideTg").onclick = () => {
+    if (narrow()) S.sideOpen = !S.sideOpen;
+    else { S.side = !S.side; try { localStorage.setItem("tb_side", S.side ? "1" : "0"); } catch (e) {} }
+    renderChrome(); setTimeout(drawWires, 320);
+  };
+  ["wheel", "touchstart", "mousedown", "keydown"].forEach(k => $("main").addEventListener(k, () => { S.userAt = Date.now(); }, { passive: true }));
+  $("scrim").onclick = () => { S.sideOpen = false; renderChrome(); };
   $("bell").onclick = bellClick;
-  $("lang").onclick = () => { setLang(LANG === "en" ? "tr" : "en"); $("proj").dataset.key = ""; render(); };
-  addEventListener("resize", () => { if (S.state && (S.tab === "board" || S.tab === "tree")) render(); });
+  $("lang").onclick = () => { setLang(LANG === "en" ? "tr" : "en"); S.sig = {}; $("side").dataset.sig = ""; $("drawer").dataset.sig = ""; render(); };
+  addEventListener("keydown", e => { if (e.key === "Escape" && S.selected) { S.selected = null; S.sig = {}; render(); } });
+  let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { renderChrome(); if (S.tab === "flow") renderFlow(); }, 120); });
+  if (q.get("job")) { S.selected = q.get("job"); setTimeout(() => loadSteps(S.selected), 300); }
   poll();
   setInterval(poll, 1500);
   setInterval(tick, 1000);

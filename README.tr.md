@@ -122,13 +122,13 @@ tribaton ui --size 1400x860
 tribaton ui --browser
 ```
 
-**Watch** - Her AI için bir panel: durum, çalışan iş, limite göre ilerleme çubuğu ve worker'ın canlı çıktısı. Düğmeler: Stop, başka AI'da Retry, Accept, Reject.
+**Canlı (Live)** - Her AI için bir panel: durum, çalışan iş, limite göre ilerleme çubuğu ve worker'ın canlı çıktısı. Düğmeler: Stop, başka AI'da Retry, Accept, Reject.
 
-![Watch](docs/img/feature-watch.png)
+![Canlı](docs/img/feature-watch.png)
 
-**Tree** - İşlerin soy ağacı: bağımlılıklar, yeniden denemeler, race grupları, fallback zinciri ve değişen dosyalar.
+**Akış (Flow)** - Lider, üç AI ve aralarında yer değiştiren işler; bir işe tıklayınca baştan sona yolu açılır. İşlerin soy ağacı: bağımlılıklar, yeniden denemeler, race grupları, fallback zinciri ve değişen dosyalar.
 
-![Tree](docs/img/feature-tree.png)
+![Akış](docs/img/feature-tree.png)
 
 **Board** - Lead, her AI için bir şerit ve her iş bir düğüm olarak görünür. Düğmeye tıklayınca rapor, token ve deneme sayısı açılır.
 
@@ -142,7 +142,7 @@ tribaton ui --browser
 
 Pencerenin üstündeki session çubuğunda her sohbet için bir çip vardır. Birini seçince tüm görünümler o sohbete göre süzülür.
 
-![Sessions](docs/img/feature-sessions.png)
+![Sohbetler](docs/img/feature-sessions.png)
 
 ## Hız modları
 

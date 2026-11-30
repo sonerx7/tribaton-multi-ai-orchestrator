@@ -30,5 +30,6 @@ Claude Code specifics:
 - Write briefs into your scratchpad directory.
 - Name the session once per chat: `tribaton session "<topic>"` (your session id is detected).
 - Start Tribaton once per session when you begin delegating: `tribaton on`.
+- At each phase change of your own work run `tribaton step "<phase>"` (not per tool call).
 - Your own subagents (Agent tool) are still fine for work that needs this conversation's context; tribaton is for
   self-contained jobs, where Gemini and Codex save Claude quota.

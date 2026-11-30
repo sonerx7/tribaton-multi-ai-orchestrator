@@ -20,13 +20,29 @@ small watch-tower window.
 
 ![How it works: brief, pick, run live, check](docs/img/how-it-works.png)
 
-![Watch: every AI live](docs/img/feature-watch.png)
+![Live: see what each AI is doing](docs/img/feature-watch.png)
 
-![Tree: every job's family tree](docs/img/feature-tree.png)
+![Flow: who does what, and where it moved](docs/img/feature-tree.png)
 
-![Sessions: every chat in one window](docs/img/feature-sessions.png)
+![Chats: every chat in one window](docs/img/feature-sessions.png)
 
 ![Settings: speed modes and subagents](docs/img/feature-settings.png)
+
+## Start in one minute
+
+```bash
+git clone https://github.com/sonerx7/tribaton-multi-ai-orchestrator.git tribaton
+cd tribaton
+sh install.sh            # Windows: powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+Open a new terminal, then:
+
+1. `tribaton on` (in Claude Code: `/tribaton on`) - checks your AIs and opens the window.
+2. Tell your AI: *"split this work with Tribaton"*. It hands jobs out; you watch them in the window.
+3. `tribaton off` when you are done.
+
+That is all you need. Everything below is detail.
 
 ## Why
 
@@ -59,7 +75,7 @@ flowchart LR
 - **Quota fallback** - a worker that answers `429`, `quota`, `rate limit` or `not logged in` cools down for 30 minutes
   and the next candidate takes the job, without the lead doing anything.
 - **Hard limits** - every job is killed with its whole process tree 90 s after its time limit.
-- **Watch tower** - a separate app window with one live panel per AI: the running job, a progress bar against its
+- **Watch tower** - a separate app window (Flow, Live, History, Stats, Settings) with one live panel per AI: the running job, a progress bar against its
   limit, and the worker's output streaming in a terminal view. Stop, retry on another AI, accept or reject from there.
 - **Board and stats** - a node graph of the lead, the worker lanes, the jobs and their dependencies; per-model success
   rate, time and tokens; routing suggestions from your own history; an "offloaded from the lead" counter.
@@ -78,18 +94,6 @@ flowchart LR
 - **Zero dependencies** - one Python file, standard library only. Windows, macOS and Linux; the test suite needs no AI account (`python -m unittest discover -s tests`).
 - **Bilingual window** - English or Turkish, from your system language.
 
-## Contents
-
-1. [Requirements](#1-requirements)
-2. [Install in one command](#2-install-in-one-command)
-3. [Let your AI install it](#3-let-your-ai-install-it)
-4. [Manual install per AI](#4-manual-install-per-ai)
-5. [Usage](#5-usage)
-6. [The watch tower](#6-the-watch-tower)
-7. [Routing](#7-routing)
-8. [Safety](#8-safety)
-9. [Troubleshooting](#9-troubleshooting)
-10. [Layout and extending](#10-layout-and-extending)
 
 ## 1. Requirements
 
@@ -149,7 +153,9 @@ The installer does exactly this and nothing else:
 Options: `--only claude,codex`, `--dry-run`, `--allow codex,gemini`, `--uninstall` (removes adapters and the PATH
 entry; your history in `~/.tribaton` stays). Open a new terminal afterwards.
 
-## 3. Let your AI install it
+<details>
+<summary><b>3. Let your AI install it</b></summary>
+
 
 Clone the repo, open your AI (Claude Code, Codex or Gemini CLI) in that folder and paste:
 
@@ -161,7 +167,11 @@ Clone the repo, open your AI (Claude Code, Codex or Gemini CLI) in that folder a
 
 After that, tell any of your AIs "split this work with Tribaton"; the adapter makes it read the protocol.
 
-## 4. Manual install per AI
+</details>
+
+<details>
+<summary><b>4. Manual install per AI</b></summary>
+
 
 `<TRIBATON>` is the full path of the repo folder, with forward slashes (for example `C:/Users/me/tribaton`).
 
@@ -177,6 +187,8 @@ After that, tell any of your AIs "split this work with Tribaton"; the adapter ma
 `{{TRIBATON_ROOT}}`. In the default mode shell commands ask for approval; allow `tribaton` once per session.
 
 **Worker only:** no adapter needed. The CLI must be installed and signed in.
+
+</details>
 
 ## 5. Usage
 
@@ -237,16 +249,16 @@ tribaton ui --browser       # a normal browser tab
 tribaton ui --stop          # stop the background window server (jobs keep running)
 ```
 
-| Watch (narrow, Turkish) | Tree | Stats |
+| Flow | Live (narrow, Turkish) | History |
 | --- | --- | --- |
-| ![watch](docs/screenshots/watch-small.png) | ![tree](docs/screenshots/tree.png) | ![stats](docs/screenshots/stats.png) |
+| ![flow](docs/screenshots/flow.png) | ![live](docs/screenshots/live-small-tr.png) | ![history](docs/screenshots/history.png) |
 
-- **Watch** - one panel per AI: availability, the running job with a progress bar against its limit, and the worker's
+- **Live** - one panel per AI: availability, the running job with a progress bar against its limit, and the worker's
   live output. Claude and Codex stream as they work; Antigravity reports at the end, so its panel shows a working
   indicator until then. Buttons: Stop, Retry on another AI, Accept, Reject.
 - **Sessions bar** - one chip per lead chat (every editor window and chat that uses Tribaton): title, lead AI, app,
   running and queued counts. Pick one to filter every view.
-- **Tree** - the lineage of jobs: dependencies, retries, races, fallback chains and changed files; click a node to
+- **Flow** - the lead, the three AIs and the jobs moving between them; click a job for its whole path. The lineage of jobs: dependencies, retries, races, fallback chains and changed files; click a node to
   jump along its links.
 - **Settings** - speed mode and per-AI subagent mode, subagent cap and parallel-job cap. Claude's "off" is enforced
   (its subagent tool is blocked); for Codex and Gemini it is an instruction in the brief.
@@ -262,7 +274,9 @@ The server listens on `127.0.0.1:7337` only (`TRIBATON_PORT` changes it) and sta
 **Inside VS Code:** `Ctrl+Shift+P` > `Simple Browser: Show` > `http://127.0.0.1:7337`.
 With sample data: open `ui/index.html?demo=1` in a browser.
 
-## 7. Routing
+<details>
+<summary><b>7. Routing</b></summary>
+
 
 `config/routing.json` (a personal copy in `~/.tribaton/routing.json` wins when present):
 
@@ -305,7 +319,11 @@ Measured on the author's machine (2026-11-30, one tiny "say ok" prompt, Haiku / 
 Real small jobs through Tribaton (write a file, verify it): Claude 120k -> 27.7k tokens, Codex 27.8k tokens / 74 s
 -> 20.3k / 12 s. Antigravity has no lean switch yet. Turn lean mode off with `"lean_workers": false`.
 
-## 8. Safety
+</details>
+
+<details>
+<summary><b>8. Safety</b></summary>
+
 
 - **No worker ever commits, pushes, tags, merges or opens a pull request.** The rule text is prepended to every brief
   ([rules/WORKER_RULES.md](rules/WORKER_RULES.md)). For Claude, git writes are also blocked with `--disallowedTools`;
@@ -317,7 +335,11 @@ Real small jobs through Tribaton (write a file, verify it): Claude 120k -> 27.7k
   brief's `Edit` line and the lead's diff check, which is why `verify` is never skipped.
 - `race` refuses to start without `--readonly`: racers share the working directory.
 
-## 9. Troubleshooting
+</details>
+
+<details>
+<summary><b>9. Troubleshooting</b></summary>
+
 
 | Symptom | Fix |
 | --- | --- |
@@ -331,7 +353,11 @@ Real small jobs through Tribaton (write a file, verify it): Claude 120k -> 27.7k
 | Window empty or `offline` | Run `tribaton serve` and read the error; if the port is taken, `TRIBATON_PORT=7400 tribaton ui`. |
 | Codex as lead cannot run tribaton | Its sandbox blocks `~/.tribaton`: allow the command once. |
 
-## 10. Layout and extending
+</details>
+
+<details>
+<summary><b>10. Layout and extending</b></summary>
+
 
 ```
 tribaton.py                 CLI, routing, runner, live log, window server (one file, standard library)
@@ -349,6 +375,8 @@ tests/                      unit + end-to-end tests with fake workers: python -m
 Adding an AI: a branch in `probe`, `build_cmd` and `parse_output` in `tribaton.py`, candidate rows in
 `routing.json`, an adapter in `adapters/<ai>/`, and a `TARGETS` entry in `install.py`. `TRIBATON_BIN_<NAME>`
 overrides any worker's command, which is how the tests run without an AI account.
+
+</details>
 
 ---
 

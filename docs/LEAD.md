@@ -44,7 +44,8 @@ Done when: <a command the worker runs and its expected result>
 Report: <what the final message must hold>
 ```
 
-Never put a key, a `.env` value or personal data in a brief. Two running jobs never share an `Edit` path.
+Never put a key, a `.env` value or personal data in a brief. Tribaton reads the `Edit` line as a file lock: a job
+whose paths overlap a running job in the same folder waits for it, so write real paths there (or `none`).
 
 ## 4. Run it
 
@@ -52,6 +53,10 @@ Once per chat, before the first job, name your session so the user can tell your
 editor windows and chats in the watch tower: `tribaton session "<short topic of this chat>"`.
 The session id is detected (Claude Code's session id, else the editor window and folder); set `TRIBATON_SESSION`
 to override it.
+
+Show your own phase too, so the user sees your chat working even when you send no jobs:
+`tribaton step "<phase in a few words>"` once per phase change (planning, handing out wave 2, checking results,
+committing), never per tool call.
 
 Speed and subagents come from `tribaton settings` (also editable in the window): `normal` = each worker works
 alone, `fast` = workers split jobs with their own subagents and run more jobs at once, `auto` = each worker decides.
@@ -72,7 +77,8 @@ tribaton run <name> --tier <light|medium|heavy> [--kind K] --brief <file> [--min
 
 A worker's report is a claim. Before using it:
 
-1. `tribaton show <id>` - read the report.
+1. `tribaton show <id>` - the result in a few lines (status, which AIs, changed files, report). Use `--json`
+   only when you need the full record; every line you read costs your own tokens.
 2. Run the `Done when` check yourself, read the diff of the `Edit` paths, confirm nothing else changed.
 3. `tribaton verify <id> --cmd "<check>"` (exit 0 = verified) or `--accept` / `--reject "<why>"`.
 

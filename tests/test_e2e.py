@@ -54,6 +54,8 @@ class E2E(unittest.TestCase):
         self.assertTrue(workers["gemini"]["cooldown_until"], "gemini should cool down after a 429")
         self.assertEqual(self.job("t-fallback")["tries"], ["gemini:gemini-3.8-flash-medium", "claude:haiku"])
         self.assertIn("fake report", self.job("t-fallback")["summary"])
+        hops = self.job("t-fallback")["hops"]
+        self.assertEqual([(h["worker"], h["outcome"]) for h in hops], [("gemini", "no quota"), ("claude", "done")])
 
     def test_gemini_success_records_tokens(self):
         env = dict(self.env, TRIBATON_BIN_AGY=fake("agy_ok"))
@@ -120,6 +122,23 @@ class E2E(unittest.TestCase):
         p2.wait(timeout=30)
 
 
+    def test_jobs_editing_the_same_file_never_run_together(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("slow"), TRIBATON_BIN_AGY=fake("agy_ok"))
+        p1 = self.run_cli("run", "a", "--tier", "light", "--worker", "claude", "--text", "Goal: x\nEdit: notes.md only",
+                          "--id", "t-e1", "--workdir", str(self.work), env=env, wait=False)
+        for _ in range(100):
+            if (self.home / "jobs" / "t-e1" / "job.json").exists() and self.job("t-e1")["status"] == "running":
+                break
+            time.sleep(0.1)
+        p2 = self.run_cli("run", "b", "--tier", "light", "--worker", "gemini", "--text", "Goal: y\nEdit: notes.md",
+                          "--id", "t-e2", "--workdir", str(self.work), env=env, wait=False)
+        time.sleep(4)
+        self.assertEqual(self.job("t-e2")["status"], "queued")  # other worker is free, but the file is taken
+        self.run_cli("stop", "t-e1", env=env)
+        p2.wait(timeout=60)
+        self.assertEqual(self.job("t-e2")["status"], "done")
+        p1.wait(timeout=30)
+
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
         p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)
@@ -157,7 +176,7 @@ class Api(unittest.TestCase):
         d = cls.t.JOBS / jid
         d.mkdir(parents=True, exist_ok=True)
         (d / "raw.txt").write_text('line one\n{"type":"assistant","message":{"content":[{"type":"tool_use",'
-                                   '"name":"Read","input":{"file":"a.py"}}]}}\n', encoding="utf-8")
+                                   '"name":"Read","input":{"file_path":"src/a.py"}}]}}\n', encoding="utf-8")
         cls.t.save_job({"id": jid, "name": "api", "status": "done", "worker": "gemini",
                         "tokens": {"total": 10}, "created": cls.t.now()})
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), cls.t.Handler)
@@ -186,7 +205,7 @@ class Api(unittest.TestCase):
     def test_log_is_readable(self):
         log = json.loads(self.get("/api/log?id=t-api&from=0"))
         self.assertIn("line one", log["text"])
-        self.assertIn("> Read", log["text"])
+        self.assertIn("Reading a.py", log["text"])  # plain words, not JSON
         self.assertGreater(log["next"], 0)
 
     def test_post_needs_header(self):
