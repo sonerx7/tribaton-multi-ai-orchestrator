@@ -1,0 +1,80 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="brand.css"><style>
+.stage{width:1600px;height:760px}
+h1{font-size:54px;line-height:1.04;font-weight:800;letter-spacing:-1.5px}
+h1 .z{background:linear-gradient(90deg,var(--cl),var(--cx) 50%,var(--gm));-webkit-background-clip:text;color:transparent}
+.sub{font-size:24px;line-height:1.4;color:#c3c7d6;margin-top:22px;width:540px}
+.brand{display:flex;align-items:center;gap:14px;font-size:30px;font-weight:700}
+.card{background:linear-gradient(180deg,#1d2030,#161824);border:1px solid #2f3346;border-radius:16px;box-shadow:0 18px 50px #0008}
+.you{left:700px;top:332px;width:118px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.you .face{width:34px;height:34px;border-radius:50%;background:#d9dbe6}
+.you span{font-size:20px;font-weight:700}
+.lead{left:846px;top:270px;width:168px;height:220px;padding:18px;text-align:center;border-color:#5a5f7a}
+.lead .t{font-size:24px;font-weight:800;margin-top:8px}
+.lead .d{font-size:17px;color:var(--mut);margin-top:6px;line-height:1.3}
+.wk{left:1068px;width:254px;height:150px;padding:16px 18px;border-left:5px solid}
+.wk .n{font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:space-between}
+.wk .r{font-size:19px;color:#d3d6e2;margin-top:6px}
+.wk .tier{font-size:15px;font-weight:700;border-radius:999px;padding:3px 10px;border:1px solid currentColor}
+.wk .bar2{margin-top:14px;height:8px;border-radius:5px;background:#ffffff14;overflow:hidden}
+.wk .bar2 i{display:block;height:100%;border-radius:5px}
+.wk .meta{font-size:16px;color:var(--mut);margin-top:7px}
+.q{position:absolute;right:-12px;top:-14px;background:#2a1217;color:var(--red);border:1px solid var(--red);font-size:16px;font-weight:700;border-radius:999px;padding:3px 11px}
+.mini{left:1374px;top:140px;width:194px;height:470px}
+.mini .p{margin:10px 10px 0;border-radius:9px;background:#1a1b22;border:1px solid #2c2e3b;border-top:3px solid;height:126px;padding:10px}
+.mini .p b{font-size:16px}
+.mini .p s{display:block;text-decoration:none;height:6px;border-radius:3px;background:#ffffff1c;margin-top:9px}
+.cap{font-size:18px;color:var(--mut);font-weight:600;text-align:center}
+</style></head><body><div class="stage">
+<div class="abs" style="left:64px;top:60px">
+ <div class="brand"><img src="../logo.svg" width="52" height="52">Tribaton</div>
+</div>
+<div class="abs" style="left:64px;top:180px">
+ <h1>One lead.<br>Three AIs.<br><span class="z">Zero wasted quota.</span></h1>
+ <p class="sub">Your lead AI hands each job to Claude, Codex or Gemini: the cheapest one that fits. Out of quota? The job jumps to the next. You watch it all live.</p>
+</div>
+<div class="abs" style="left:64px;top:648px;display:flex;gap:10px;width:600px">
+ <span class="chip">light / medium / heavy</span><span class="chip">auto fallback</span><span class="chip">time limits</span>
+</div>
+
+<svg class="abs" style="left:0;top:0" width="1600" height="760">
+ <defs>
+  <marker id="ah" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="10" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14z" fill="#8c92ab"/></marker>
+  <marker id="ar" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="10" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14z" fill="#e8834a"/></marker>
+  <marker id="at" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="10" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14z" fill="#2bb39a"/></marker>
+ </defs>
+ <path d="M818 380 L842 380" stroke="#8c92ab" stroke-width="3" marker-end="url(#ah)"/>
+ <path d="M1014 380 C1040 380,1035 215,1062 215" stroke="#e8834a" stroke-width="3.5" fill="none" marker-end="url(#ar)"/>
+ <path d="M1014 380 L1062 385" stroke="#2bb39a" stroke-width="3.5" fill="none" marker-end="url(#at)"/>
+ <path d="M1014 380 C1040 380,1035 555,1064 555" stroke="#7b8cff" stroke-width="3.5" fill="none" stroke-dasharray="4 6" opacity=".6"/>
+ <path d="M1324 545 C1360 520,1360 262,1330 226" stroke="#e8834a" stroke-width="3.5" fill="none" stroke-dasharray="9 7" marker-end="url(#ar)"/>
+</svg>
+
+<div class="abs card you"><div class="face"></div><span>You</span></div>
+<div class="abs card lead">
+ <svg width="70" height="70" viewBox="0 0 64 64"><path d="M12 54 L35 31" stroke="#f4f1ea" stroke-width="4.2" stroke-linecap="round"/><circle cx="13" cy="53" r="5.2" fill="#f4f1ea"/><circle cx="20" cy="15" r="7" fill="#e8834a"/><circle cx="40" cy="11" r="7" fill="#2bb39a"/><circle cx="53" cy="25" r="7" fill="#7b8cff"/></svg>
+ <div class="t">Lead AI</div><div class="d">briefs the job,<br>checks the result</div>
+</div>
+
+<div class="abs card wk" style="top:140px;border-left-color:var(--cl)">
+ <div class="n cl">Claude <span class="tier">heavy</span></div><div class="r">review &amp; design</div>
+ <div class="bar2"><i style="width:62%;background:var(--cl)"></i></div><div class="meta">running · 1:52 of 3:00 limit</div>
+</div>
+<div class="abs card wk" style="top:310px;border-left-color:var(--cx)">
+ <div class="n cx">Codex <span class="tier">medium</span></div><div class="r">code &amp; tests</div>
+ <div class="bar2"><i style="width:35%;background:var(--cx)"></i></div><div class="meta">running · 1:03 of 3:00 limit</div>
+</div>
+<div class="abs card wk" style="top:480px;border-left-color:var(--gm)">
+ <div class="q">quota reached</div>
+ <div class="n gm">Gemini <span class="tier">light</span></div><div class="r">research &amp; docs</div>
+ <div class="bar2"><i style="width:100%;background:#ff5d6c66"></i></div><div class="meta">cooling down 30 min</div>
+</div>
+<div class="abs" style="left:1068px;top:650px;width:300px;font-size:19px;font-weight:700;color:var(--cl)">↻ job jumps to Claude,<br>nothing lost</div>
+
+<div class="abs win mini">
+ <div class="bar"><i></i><i></i><i></i><b>watch tower</b></div>
+ <div class="p" style="border-top-color:var(--cl)"><b class="cl">Claude</b><s style="width:90%"></s><s style="width:70%"></s><s style="width:80%"></s><s style="width:55%"></s></div>
+ <div class="p" style="border-top-color:var(--cx)"><b class="cx">Codex</b><s style="width:85%"></s><s style="width:60%"></s><s style="width:75%"></s></div>
+ <div class="p" style="border-top-color:var(--gm)"><b class="gm">Gemini</b><s style="width:50%;background:#ff5d6c66"></s><s style="width:40%"></s></div>
+</div>
+<div class="abs cap" style="left:1374px;top:626px;width:194px">every AI, live,<br>in one small window</div>
+</div></body></html>

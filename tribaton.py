@@ -5,7 +5,7 @@ The lead (any of the three) writes a brief and calls `tribaton run`. tribaton pi
 available, prepends the worker rules, runs it under a hard time limit, falls back when a worker has no quota,
 records tokens and time, and shows it all live in a small window (`tribaton ui`).
 
-Author: Soner Çakır (github.com/sonerx7)
+Author: Soner Çakır (github.com/sonerx7). License: AGPL-3.0-or-later (see LICENSE).
 Standard library only. Python 3.9+. Windows, macOS, Linux.
 State lives in $TRIBATON_HOME (default ~/.tribaton): jobs/<id>/, events.jsonl, ledger.tsv, workers.json.
 """
@@ -815,7 +815,7 @@ def state() -> dict:
     for wid in WORKER_IDS:
         w = ws.get(wid) or {"available": False, "reason": "not probed yet - run `tribaton doctor`"}
         wl.append({"id": wid, "label": LABELS[wid], "available": bool(w.get("available")) and not cooling(w),
-                   "reason": w.get("reason", ""), "models": w.get("models", [])[:12],
+                   "reason": why_failed(w.get("reason", "")) if w.get("reason") else "", "models": w.get("models", [])[:12],
                    "cooldown_until": w.get("cooldown_until") if cooling(w) else None})
     return {"now": now(), "lead": config().get("lead", {}), "workers": wl, "jobs": jobs, "events": ev,
             "totals": totals(jobs, tok), "settings": settings(), "sessions": sessions(jobs), "version": VERSION}

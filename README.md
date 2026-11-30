@@ -1,18 +1,30 @@
-# Tribaton · Multi-AI Orchestrator
+<p align="center"><img src="docs/brand/logo.svg" width="96" alt="Tribaton logo"></p>
+
+<h1 align="center">Tribaton · Multi-AI Orchestrator</h1>
 
 **One lead AI conducts Claude Code, OpenAI Codex and Google Gemini as one team.**
 The lead plans and decides; Tribaton routes each job to the cheapest worker that fits, runs it under a hard time
 limit, falls back when a worker runs out of quota, records time and tokens, and lets you watch every AI live in a
 small watch-tower window.
 
-[![ci](https://github.com/sonerx7/tribaton-multi-ai-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/sonerx7/tribaton-multi-ai-orchestrator/actions/workflows/ci.yml)
 ![python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![os](https://img.shields.io/badge/os-Windows%20%7C%20macOS%20%7C%20Linux-informational)
 ![deps](https://img.shields.io/badge/dependencies-none-success)
+![license](https://img.shields.io/badge/license-AGPL--3.0-blue)
 
 **Author / developer:** Soner Çakır · GitHub [@sonerx7](https://github.com/sonerx7)
 
-![Watch view: three AIs at work, live](docs/screenshots/watch.png)
+![One lead. Three AIs. Zero wasted quota.](docs/img/hero.png)
+
+![How it works: brief, pick, run live, check](docs/img/how-it-works.png)
+
+![Watch: every AI live](docs/img/feature-watch.png)
+
+![Tree: every job's family tree](docs/img/feature-tree.png)
+
+![Sessions: every chat in one window](docs/img/feature-sessions.png)
+
+![Settings: speed modes and subagents](docs/img/feature-settings.png)
 
 ## Why
 
@@ -57,7 +69,7 @@ flowchart LR
   and Gemini CLI / Antigravity.
 - **Safe by default** - workers never commit or push; git writes and `.env` reads are denied where the CLI allows it;
   a moved git HEAD raises a warning; the installer checks your global AI rules for conflicts.
-- **Zero dependencies** - one Python file, standard library only. Windows, macOS and Linux, tested in CI.
+- **Zero dependencies** - one Python file, standard library only. Windows, macOS and Linux; the test suite needs no AI account (`python -m unittest discover -s tests`).
 - **Bilingual window** - English or Turkish, from your system language.
 
 ## Contents
@@ -209,11 +221,9 @@ tribaton ui --size 1400x860
 tribaton ui --browser       # a normal browser tab
 ```
 
-![Tree: lineage of jobs per session](docs/screenshots/tree.png)
-
-| Watch (narrow, Turkish) | Settings | Stats |
+| Watch (narrow, Turkish) | Tree | Stats |
 | --- | --- | --- |
-| ![watch](docs/screenshots/watch-small.png) | ![settings](docs/screenshots/settings.png) | ![stats](docs/screenshots/stats.png) |
+| ![watch](docs/screenshots/watch-small.png) | ![tree](docs/screenshots/tree.png) | ![stats](docs/screenshots/stats.png) |
 
 - **Watch** - one panel per AI: availability, the running job with a progress bar against its limit, and the worker's
   live output. Claude and Codex stream as they work; Antigravity reports at the end, so its panel shows a working
@@ -312,4 +322,4 @@ overrides any worker's command, which is how the tests run without an AI account
 
 ---
 
-**Tribaton** · created and developed by **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · All rights reserved.
+**Tribaton** · created and developed by **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · Licensed under [AGPL-3.0](LICENSE): any modified or hosted copy must stay open source under the same license.

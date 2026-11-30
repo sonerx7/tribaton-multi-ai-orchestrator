@@ -1,0 +1,26 @@
+:root{--bg:#0b0c12;--bg2:#141621;--card:#191b27;--line:#2a2d3d;--fg:#f2f3f7;--mut:#a3a8bb;--cl:#e8834a;--cx:#2bb39a;--gm:#7b8cff;--red:#ff5d6c;--ok:#3fcf7f;--hi:#ffd36b}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg);color:var(--fg);font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;overflow:hidden}
+.stage{position:relative;overflow:hidden;background:radial-gradient(1200px 600px at 75% 40%,#1a1d33 0%,transparent 60%),radial-gradient(800px 500px at 0% 100%,#1c1520 0%,transparent 60%),var(--bg)}
+.abs{position:absolute}
+.cl{color:var(--cl)}.cx{color:var(--cx)}.gm{color:var(--gm)}
+.chip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:#ffffff08;border-radius:999px;padding:7px 14px;font-size:18px;color:#d6d9e6;font-weight:600}
+.num{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:23px;color:#0b0c12;background:var(--hi);box-shadow:0 0 0 5px #ffd36b40,0 4px 14px #000a}
+.win{border-radius:14px;background:#111;border:1px solid #33374a;box-shadow:0 30px 80px #000a,0 0 0 1px #0006;overflow:hidden}
+.win .bar{height:34px;background:#1b1d28;border-bottom:1px solid #2c2f40;display:flex;align-items:center;gap:8px;padding:0 14px}
+.win .bar i{width:12px;height:12px;border-radius:50%;background:#3a3d50;display:block}
+.win .bar b{margin-left:10px;font-size:15px;color:#9aa0b6;font-weight:600}
+.crop{position:relative;overflow:hidden}
+.crop img{position:absolute;transform-origin:0 0}
+/* feature card layout */
+.feat{width:1600px;height:900px}
+.feat .txt{position:absolute;left:72px;top:96px;width:470px}
+.feat .kick{font-size:20px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--hi)}
+.feat h2{font-size:56px;line-height:1.06;font-weight:800;letter-spacing:-1px;margin-top:14px}
+.feat p{font-size:24px;line-height:1.42;color:#c3c7d6;margin-top:22px}
+.feat .legend{margin-top:36px;display:flex;flex-direction:column;gap:18px}
+.feat .legend div{display:flex;align-items:center;gap:16px;font-size:22px;font-weight:600}
+.feat .legend .num{flex:none}
+.callout{position:absolute;display:flex;align-items:center;gap:12px}
+.callout .lab{background:#0b0c12ee;border:2px solid var(--hi);color:#fff;font-weight:700;font-size:20px;border-radius:10px;padding:6px 12px;white-space:nowrap}
+.ring{position:absolute;border:3px solid var(--hi);border-radius:12px;box-shadow:0 0 0 4px #ffd36b30}
