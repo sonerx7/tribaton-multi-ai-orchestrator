@@ -31,7 +31,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -922,7 +922,19 @@ def tool_sentence(name: str, inp: dict) -> str:
     if name in verbs:
         return f"{verbs[name]} {path}".strip()
     if name == "Bash":
-        return f"Running: {str(inp.get('command', ''))[:120]}"
+        # people read the command's purpose, not its code: Claude Code sends a short description with each command
+        desc = " ".join(str(inp.get("description") or "").split())
+        if desc:
+            return desc[:120]
+        cmd = str(inp.get("command", ""))
+        words = {"test": "Running tests", "pytest": "Running tests", "unittest": "Running tests",
+                 "tests": "Running tests", "build": "Building", "make": "Building", "cmake": "Building", "git": "Checking git",
+                 "grep": "Searching the code", "rg": "Searching the code", "ls": "Looking at files",
+                 "install": "Installing", "npm": "Running npm", "python": "Running a script"}
+        for key, said in words.items():
+            if re.search(rf"\b{key}\b", cmd):
+                return said
+        return "Running a command"
     if name in ("Grep", "Glob"):
         where = f" in {path}" if path else ""
         return f"Searching for {str(inp.get('pattern', ''))[:60]}{where}"
@@ -1122,7 +1134,8 @@ def cmd_hook(a) -> int:
     Only actions that change things are recorded (edits, commands, helpers); reads and searches are skipped, and a
     repeat of the same action within a minute only refreshes its time."""
     try:
-        d = json.loads(sys.stdin.read() or "{}")
+        # read bytes as UTF-8: the console code page would turn Turkish letters into "Ä±"
+        d = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") or "{}")
         sid = str(d.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")[:80]
         name = d.get("hook_event_name", "")
         if not sid:
@@ -1133,8 +1146,10 @@ def cmd_hook(a) -> int:
                                     else "terminal", "cwd": cwd, "named": now()})
         t = now()
         if name == "UserPromptSubmit":
-            prompt = " ".join(str(d.get("prompt", "")).split())
-            if prompt.startswith("<"):  # a helper's hand-back or a system notice, not the user's request
+            # drop tagged context the editor adds (<ide_opened_file>...</ide_opened_file> etc.); keep the user's words
+            prompt = re.sub(r"<([\w-]+)[^>]*>.*?</\1>", " ", str(d.get("prompt", "")), flags=re.S)
+            prompt = " ".join(prompt.split())
+            if not prompt or prompt.startswith("<"):  # a helper's hand-back or a system notice, not a request
                 row.update(busy=True, doing="Reading a helper's report", doing_t=now())
                 save_json(SESSIONS, data)
                 return 0
