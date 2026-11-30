@@ -39,6 +39,7 @@ const I18N = {
     showMore:"Show {0} more", showLess:"Show less", leadChecks:"The lead checks this. You can too:", leadNow:"Now", leadSteps:"Recent steps", leadIdle:"Waiting for your next message",
     tl_created:"Handed out", tl_retryOf:"retry of {0}", tl_waited:"Waited for {0}", tl_started:"{0} started", tl_moved:"Moved to {0}", tl_finished:"Finished", tl_took:"took {0}", tl_steps:"Steps",
     workers:"Workers", notWorker:"Not used as a worker right now", leadOf:"Lead · {0}",
+    s_lead:"{0} (lead) is working on: \u201c{1}\u201d.", s_lead0:"{0} (lead) is working.", s_now:"Now: {0}.", s_handed:"It handed {0} out:", s_job1:"1 job", s_jobsN:"{0} jobs", s_moved:"{0} {1}, so {2} took over {3}", s_working:"{0} is working on {1}", s_waits:"{0} waits for its turn", s_finished:"{0} finished {1} ({2})", s_to:"to {0}", pl_tests:"Running tests", pl_build:"Building", pl_cmd:"Running a command", pl_helper:"Helper: {0}",
     langBtn:"TR"
   },
   tr: {
@@ -79,6 +80,7 @@ const I18N = {
     showMore:"{0} tane daha göster", showLess:"Daha az göster", leadChecks:"Bunu lider kontrol eder. Sen de bakabilirsin:", leadNow:"Şimdi", leadSteps:"Son adımlar", leadIdle:"Sonraki mesajını bekliyor",
     tl_created:"İş verildi", tl_retryOf:"{0} işinin tekrarı", tl_waited:"Bekledi: {0}", tl_started:"{0} başladı", tl_moved:"{0} devraldı", tl_finished:"Bitti", tl_took:"{0} sürdü", tl_steps:"Adımlar",
     workers:"İşçiler", notWorker:"Şu an işçi olarak kullanılmıyor", leadOf:"Lider · {0}",
+    s_lead:"{0} (lider) \u015funun \u00fczerinde \u00e7al\u0131\u015f\u0131yor: \u201c{1}\u201d.", s_lead0:"{0} (lider) \u00e7al\u0131\u015f\u0131yor.", s_now:"\u015eu an: {0}.", s_handed:"{0} da\u011f\u0131tt\u0131:", s_job1:"1 i\u015f", s_jobsN:"{0} i\u015f", s_moved:"{0} {1}, {3} i\u015fini {2} devrald\u0131", s_working:"{0}, {1} \u00fczerinde \u00e7al\u0131\u015f\u0131yor", s_waits:"{0} s\u0131ras\u0131n\u0131 bekliyor", s_finished:"{0}, {1} i\u015fini bitirdi ({2})", s_to:"\u2192 {0}", pl_tests:"Testler \u00e7al\u0131\u015f\u0131yor", pl_build:"Derleniyor", pl_cmd:"Komut \u00e7al\u0131\u015f\u0131yor", pl_helper:"Yard\u0131mc\u0131: {0}",
     langBtn:"EN"
   }
 };

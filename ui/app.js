@@ -82,6 +82,7 @@ const ICON = {
   find: "M11 17a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M15.5 15.5L20 20",
   wait: "M12 7v5l3 2 M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
   stop: "M7 7h10v10H7z",
+  build: "M4 20h16 M6 20v-8h12v8 M9 12V8h6v4 M12 4v4",
   back: "M9 7L4 12l5 5 M4 12h11a5 5 0 0 1 0 10"
 };
 function icon(name, cls) {
@@ -123,7 +124,7 @@ const Demo = {
       j("f3", "lint-pass", "s2", "light", "gemini", "gemini-3.8-flash", "rejected", 1500, 30, "Changed files it was not asked to touch.", { verify_note: "Sent back: touched unrelated files." }),
       j("f4", "bench-core", "s2", "medium", "codex", "gpt-sol-medium", "failed", 1900, 300, "Could not start the benchmark: the editor was closed."),
       j("f5", "old-probe", "s1", "light", "claude", "haiku", "killed", 2400, 30, "Stopped by the lead, no longer needed.")];
-    this.meta = { s1: { title: "Router refactor", lead: "claude", app: "VS Code", project: "tribaton", ago: 20, busy: true, doing: "Running: python -m unittest tests.test_router", doingAgo: 12, task: "Split the router refactor into parts and get every test green", activity: [[12, "Running: python -m unittest tests.test_router"], [40, "Editing src/router/select.py", 3], [95, "Reading src/router/route.py"], [130, "Starting a helper: check the old routing rules"], [250, "Gemini ran out of quota, moving write-tests to Claude"], [300, "Thinking about how to split the work"], [420, "Searching for select_worker in src/"], [500, "Reading the request"]], step: "Checking the router tests from Claude", steps: [[30, "Checking the router tests from Claude"], [250, "Moved the tests job to Claude (Gemini out of quota)"], [400, "Split the refactor into three jobs"], [900, "Read the router code"]] }, s2: { title: "Shop API crash", lead: "codex", app: "VS Code", project: "shop-api", ago: 420 }, s3: { title: "Docs clean-up", lead: "gemini", app: "Terminal", project: "tribaton", ago: 90, step: "Waiting for the link fixes", steps: [[90, "Waiting for the link fixes"]] } };
+    this.meta = { s1: { title: "Router refactor", lead: "claude", app: "VS Code", project: "tribaton", ago: 20, busy: true, doing: "Running tests", doingAgo: 12, task: "Split the router refactor into parts and get every test green", activity: [[12, "Running tests"], [40, "Editing select.py", 3], [70, "Fix the route lookup"], [95, "Reading route.py"], [130, "Starting a helper: check the old routing rules"], [300, "Planning how to split the work"], [420, "Searching the code"], [500, "Reading the request"]], step: "Checking the router tests from Claude", steps: [[30, "Checking the router tests from Claude"], [250, "Moved the tests job to Claude (Gemini out of quota)"], [400, "Split the refactor into three jobs"], [900, "Read the router code"]] }, s2: { title: "Shop API crash", lead: "codex", app: "VS Code", project: "shop-api", ago: 420 }, s3: { title: "Docs clean-up", lead: "gemini", app: "Terminal", project: "tribaton", ago: 90, step: "Waiting for the link fixes", steps: [[90, "Waiting for the link fixes"]] } };
     jobs.forEach(x => { const m = this.meta[x.session]; x.session_lead = m.lead; x.session_app = m.app; });
     const ev = (s, job, kind, text) => ({ t: at(s), job, kind, text });
     this.data = { now: iso(t), version: "demo", lead: { name: "claude", model: "opus" },
@@ -260,7 +261,7 @@ function appendLog(id, text) {
     line = cleanLine(line); if (!line) return;
     const k = lineKind(line);
     f.querySelectorAll(".now").forEach(e => e.classList.remove("now"));
-    f.appendChild(h("div", "fl " + k + " now", null, [h("span", "fi", null, [icon(k)]), richText(line)]));
+    const tx = h("span", "tx", plain(line)); tx.title = line; f.appendChild(h("div", "fl " + k + " now", null, [h("span", "fi", null, [icon(k)]), tx]));
   });
   while (f.childNodes.length > MAX_LINES) f.removeChild(f.firstChild);
   if (stick) f.scrollTop = f.scrollHeight;
@@ -309,7 +310,7 @@ function renderChrome() {
   document.body.classList.toggle("side-off", !narrow() && !S.side);
   document.body.classList.toggle("side-open", narrow() && S.sideOpen);
 }
-const sessTitle = x => x.title || x.project || x.id;
+const sessTitle = x => String(x.title || "").replace(/<[^>]*>/g, "").replace(/[[^]]*]?/g, "").trim() || x.project || x.id;
 function setSession(id) { S.session = id; S.sideOpen = false; try { localStorage.setItem("tb_session", id); } catch (e) {} render(); }
 function renderSide() {
   const side = $("side"), ss = sessionsAll();
@@ -331,7 +332,7 @@ function renderSide() {
     const solo = !x.jobs && (isBusy(x) || fresh(x.step_t || x.last, 30));
     const badge = x.running ? T("runningN", x.running) : x.queued ? T("waitingN", x.queued) : solo ? T("soloSide") : "";
     const tip = [x.title, x.project, wname(x.lead), x.app].filter(Boolean).join(" · ") + (x.failed ? " · " + T("problemsN", x.failed) : "");
-    const row = item(x.id, COL[x.lead] || "var(--mute)", sessTitle(x), (x.doing ? [cut(x.doing, 60), ago(x.doing_t)] : x.step ? [cut(x.step, 60), ago(x.step_t || x.last)] : [x.app, ago(x.last)]).filter(Boolean).join(" · "), badge, tip); if (solo && !x.running && !x.queued) row.classList.add("solo-s"); if (isBusy(x)) row.classList.add("busy"); side.appendChild(row);
+    const row = item(x.id, COL[x.lead] || "var(--mute)", sessTitle(x), (x.doing ? [plain(x.doing), ago(x.doing_t)] : x.step ? [cut(x.step, 60), ago(x.step_t || x.last)] : [x.app, ago(x.last)]).filter(Boolean).join(" · "), badge, tip); if (solo && !x.running && !x.queued) row.classList.add("solo-s"); if (isBusy(x)) row.classList.add("busy"); side.appendChild(row);
   });
   if (!ss.length) side.appendChild(h("p", "smute", T("noChats")));
 }
@@ -385,7 +386,7 @@ function sizeTag(j) { const s = h("span", "tag", tierTxt(j)); s.title = T("tierT
 
 // ---------- flow view (hero) ----------
 // Built once per layout, then updated in place each poll: tokens are kept by job id and slide (FLIP) when they change AI, fly into Done when finished.
-const F = { tok: {}, ghost: {}, traySig: "", known: null };
+const F = { tok: {}, ghost: {}, traySig: "", known: null, track: {} };
 const isToday = iso => { const d = new Date(iso); return !isNaN(d) && d.toDateString() === new Date(nowMs()).toDateString(); };
 function follow(el) { if (el && el.isConnected && Date.now() - (S.userAt || 0) > 10000 && S.tab === "flow") el.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
 function flash(el) { if (!el) return; el.classList.remove("fresh"); void el.offsetWidth; el.classList.add("fresh"); }
@@ -519,6 +520,87 @@ const fresh = (iso, min) => iso && (nowMs() - Date.parse(iso)) / 60000 < min;
 const isBusy = x => !!x && (x.busy || (x.doing && fresh(x.doing_t, 10)));
 const busyChats = () => sessionsAll().filter(isBusy).sort((a, b) => String(b.doing_t).localeCompare(String(a.doing_t)));
 const leadChat = () => S.session ? sessionsAll().find(x => x.id === S.session) : busyChats()[0];
+// ---------- story: the lead's steps on one horizontal line, handed-out jobs branching off it ----------
+// plain words only: paths become file names, commands become what they do
+function plain(t) {
+  t = String(t || "").replace(/`/g, "").replace(/(?:[A-Za-z]:)?(?:[\w.~-]*[\/\\])+([\w.-]+)/g, "$1").trim();
+  const m = t.match(/^(Running|\u00c7al\u0131\u015ft\u0131r\u0131yor):\s*(.*)$/i);
+  if (m) t = /test/i.test(m[2]) ? T("pl_tests") : /build|make|cmake|compile|tsc|gradle/i.test(m[2]) ? T("pl_build") : T("pl_cmd");
+  const h2 = t.match(/^Starting a helper:\s*(.*)$/i); if (h2) t = T("pl_helper", h2[1]);
+  return cut(t, 48);
+}
+function stepKind(t) {
+  t = String(t || "");
+  if (/test/i.test(t)) return "test";
+  if (/build|compil|derle/i.test(t)) return "build";
+  if (/search|grep|find|look|ara/i.test(t)) return "search";
+  if (/helper|subagent|agent|yard\u0131mc\u0131/i.test(t)) return "help";
+  if (/edit|writ|fix|chang|updat|creat|add|d\u00fczen|yaz/i.test(t)) return "edit";
+  if (/wait|bekl/i.test(t)) return "wait";
+  if (/read|open|oku/i.test(t)) return "read";
+  return "think";
+}
+function storySentence(ses, jobs) {
+  const lead = wname((S.state.lead && S.state.lead.name) || ""), parts = [];
+  if (ses && ses.task) parts.push(T("s_lead", lead, ses.task)); else parts.push(T("s_lead0", lead));
+  if (ses && ses.doing) parts.push(T("s_now", plain(ses.doing)));
+  if (jobs.length) {
+    const said = jobs.filter(j => !FINAL.includes(j.status) || hopsOf(j).length > 1 || fresh(j.ended, 30)).sort((a, b) => (hopsOf(b).length > 1) - (hopsOf(a).length > 1)).slice(0, 3).map(j => {
+      const hp = hopsOf(j), mv = hp.length > 1 ? hp[hp.length - 2] : null;
+      if (mv) return T("s_moved", wname(mv.worker), T("oc_" + ocKey(mv.outcome)), wname(hp[hp.length - 1].worker), j.name);
+      if (j.status === "running") return T("s_working", wname(j.worker), j.name);
+      if (j.status === "queued") return T("s_waits", j.name);
+      return T("s_finished", wname(j.worker), j.name, stLabel(j.status).toLowerCase());
+    });
+    if (said.length) parts.push(T("s_handed", jobs.length === 1 ? T("s_job1") : T("s_jobsN", jobs.length)) + " " + said.join("; ") + ".");
+  }
+  return parts.join(" ");
+}
+function story(ses, key) {
+  const jobs = jobsAll().filter(j => ses && j.session === ses.id), box = h("div", "story");
+  box.appendChild(h("p", "sentence", storySentence(ses, jobs)));
+  const items = [];
+  (ses && ses.activity && ses.activity.length ? ses.activity : ((ses && ses.steps) || [])).forEach(a => {
+    const last = items[items.length - 1], txt = plain(a.text);
+    if (last && last.kind === "step" && last.txt === txt) { last.n += a.n || 1; last.t = a.t; } else items.push({ kind: "step", t: a.t, txt, raw: a.text, n: a.n || 1 });
+  });
+  jobs.forEach(j => {
+    items.push({ kind: "job", t: j.created || j.started, j });
+    if (FINAL.includes(j.status) && j.ended) items.push({ kind: "back", t: j.ended, j });
+  });
+  items.sort((a, b) => String(a.t).localeCompare(String(b.t)));
+  const wrap = h("div", "trackwrap"), track = h("div", "track");
+  items.slice(-20).forEach((it, i, arr) => {
+    const n = h("div", "node k-" + it.kind + (i === arr.length - 1 ? " last" : ""));
+    n.appendChild(h("time", "", ago(it.t)));
+    if (it.kind === "step") {
+      const k = stepKind(it.raw);
+      n.append(h("span", "dot", null, [icon(k === "test" ? "done" : k === "build" ? "build" : k === "search" ? "find" : k)]), h("span", "lab", it.txt + (it.n > 1 ? " \u00d7" + it.n : "")));
+      n.title = it.raw;
+    } else {
+      const j = it.j, b = btn("branch " + stCls(it.kind === "back" ? j.status : "run"), null, () => openJob(j.id));
+      b.style.setProperty("--c", wcol(j.worker));
+      b.append(h("b", "", (it.kind === "back" ? "\u2191 " : "\u2193 ") + j.name), h("span", "", it.kind === "back" ? stLabel(j.status) : T("s_to", hopsOf(j).map(x => wname(x.worker)).join(" \u2192 ") || T("st_queued"))));
+      n.append(h("span", "dot jd"), b);
+      n.style.setProperty("--c", wcol(j.worker));
+    }
+    track.appendChild(n);
+  });
+  if (!items.length) track.appendChild(h("div", "rest", T("noEvents")));
+  wrap.appendChild(track); box.appendChild(wrap);
+  // keep the newest step in view; a person scrolling sideways pauses this for 10 s
+  const st = F.track[key] || (F.track[key] = { x: 0, pause: 0 });
+  ["wheel", "pointerdown", "touchstart"].forEach(ev => wrap.addEventListener(ev, () => { st.pause = Date.now() + 10000; }, { passive: true }));
+  wrap.addEventListener("scroll", () => { st.x = wrap.scrollLeft; }, { passive: true });
+  wrap._follow = () => { if (Date.now() > st.pause && wrap.scrollWidth - wrap.clientWidth > wrap.scrollLeft + 2) { const far = wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 400; wrap.scrollTo({ left: wrap.scrollWidth, behavior: far ? "auto" : "smooth" }); } };
+  let added = 0; const fresh2 = {}; track.querySelectorAll(".node").forEach(n => { const k = n.textContent.replace(/d+ (min|h|d|dk|sa|g).*?(ago|önce)|just now|az önce/g, ""); if (st.keys && !st.keys[k]) { n.classList.add("new"); added++; } fresh2[k] = 1; }); st.keys = fresh2;
+  setTimeout(() => {
+    wrap.scrollLeft = st.x;
+    if (Date.now() > st.pause) { const end = wrap.scrollWidth - wrap.clientWidth; if (end > st.x + 2) { if (added && st.seen) wrap.scrollTo({ left: end, behavior: "smooth" }); else wrap.scrollLeft = end; } }
+    st.seen = 1;
+  }, 30);
+  return box;
+}
 function activityList(x, max, newestTop, seen) {
   const ol = h("ol", "lact"), items = (x.activity && x.activity.length ? x.activity : (x.steps || [])).slice().sort((a, b) => String(a.t).localeCompare(String(b.t))).slice(-max);
   if (newestTop) items.reverse();
@@ -539,10 +621,8 @@ function leadSteps(box) {
   if (ses && (ses.doing || ses.task || (ses.activity || []).length)) {
     hero = true;
     box.appendChild(h("div", "lchat", sessTitle(ses)));
-    if (ses.task) box.appendChild(h("div", "ltask", "\u201c" + ses.task + "\u201d"));
-    if (ses.doing) box.appendChild(line(isBusy(ses), ses.doing, ago(ses.doing_t), T("leadNow")));
     F.seen = F.seen && F.seen._id === ses.id ? F.seen : { _id: ses.id };
-    box.appendChild(activityList(Object.assign({}, ses, { activity: (ses.activity || []).filter(x => x.text !== ses.doing) }), 6, true, F.seen));
+    box.appendChild(story(ses, "flow"));
   } else if (ses) {
     if (ses.step) box.appendChild(line(fresh(ses.step_t, 10), ses.step, ago(ses.step_t), T("leadNow")));
     const past = (ses.steps || []).slice().sort((a, b) => String(b.t).localeCompare(String(a.t))).filter(x => x.text !== ses.step).slice(0, 5);
@@ -550,7 +630,7 @@ function leadSteps(box) {
   } else {
     const rows = busy.length ? busy : ss.filter(x => x.step && fresh(x.step_t || x.last, 30));
     hero = busy.length > 0;
-    rows.slice(0, 5).forEach(x => box.appendChild(line(isBusy(x) || fresh(x.step_t, 10), x.doing || x.step, ago(x.doing_t || x.step_t), sessTitle(x), () => setSession(x.id))));
+    rows.slice(0, 5).forEach(x => box.appendChild(line(isBusy(x) || fresh(x.step_t, 10), plain(x.doing || x.step), ago(x.doing_t || x.step_t), sessTitle(x), () => setSession(x.id))));
   }
   card.classList.toggle("hero", hero);
   box.style.display = box.firstChild ? "" : "none";
@@ -635,10 +715,9 @@ function renderLive() {
   S.sig.live = sig; root.textContent = "";
   if (lc && (lc.doing || (lc.activity || []).length)) {
     const ln = (S.state.lead && S.state.lead.name) || "";
-    const lp = h("div", "panel leadp " + (isBusy(lc) ? "work" : "free"), null, [h("div", "aih", null, [avatar(ln, true), h("div", "", null, [h("b", "", T("leadOf", sessTitle(lc))), h("span", "stw", null, [h("i", "sd"), h("span", "", lc.doing ? lc.doing + " \u00b7 " + ago(lc.doing_t) : T("idle"))])])])]);
+    const lp = h("div", "panel leadp " + (isBusy(lc) ? "work" : "free"), null, [h("div", "aih", null, [avatar(ln, true), h("div", "", null, [h("b", "", T("leadOf", sessTitle(lc))), h("span", "stw", null, [h("i", "sd"), h("span", "", lc.doing ? plain(lc.doing) + " \u00b7 " + ago(lc.doing_t) : T("idle"))])])])]);
     lp.style.setProperty("--c", wcol(ln));
-    if (lc.task) lp.appendChild(h("div", "ltask", "\u201c" + lc.task + "\u201d"));
-    lp.appendChild(activityList(lc, 30, false, null));
+    lp.appendChild(story(lc, "live"));
     root.appendChild(lp);
     root.appendChild(h("div", "lbl wcap", T("workers")));
   }
@@ -769,7 +848,7 @@ function renderDrawer() {
   const sec = (title, kid) => { if (kid) box.appendChild(h("div", "sec", null, [h("div", "lbl", title), kid])); };
   const ol = h("ol", "tl"); let prev = null;
   timeline(j).forEach(e => {
-    if (e.steps) { const ul = h("ul", "steps"); e.steps.forEach(s => ul.appendChild(h("li", "", null, [h("span", "fi", null, [icon(lineKind(s))]), richText(s)]))); ol.appendChild(h("li", "tls", null, [h("i", "tdot"), h("div", "", null, [h("b", "", T("tl_steps")), ul])])); return; }
+    if (e.steps) { const ul = h("ul", "steps"); e.steps.forEach(s => ul.appendChild(h("li", "", null, [h("span", "fi", null, [icon(lineKind(s))]), richText(s)]))); const dt = h("details", "tech", null, [h("summary", "", T("tl_steps") + " \u00b7 " + e.steps.length), ul]); ol.appendChild(h("li", "tls", null, [h("i", "tdot"), h("div", "", null, [dt])])); return; }
     const t = e.t && Date.parse(e.t), gap = t && prev ? (t - prev) / 1000 : null; if (t) prev = t;
     const dot = h("i", "tdot " + e.kind); if (e.col) dot.style.setProperty("--c", e.col);
     ol.appendChild(h("li", "", null, [dot, h("div", "", null, [h("div", "tlh", null, [h("b", "", e.title), h("time", "", (t ? hhmm(e.t) : "") + (gap > 5 ? "  +" + fmtT(gap) : ""))]), e.sub ? h("span", "", e.sub) : null])]));
@@ -866,6 +945,7 @@ function render() {
   else if (S.tab === "stats") renderStats();
   else renderSettings();
   renderDrawer();
+  document.querySelectorAll(".view.on .trackwrap").forEach(w => w._follow && w._follow());
 }
 
 // ---------- boot ----------

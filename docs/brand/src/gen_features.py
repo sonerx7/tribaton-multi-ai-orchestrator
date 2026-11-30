@@ -7,18 +7,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CARDS = {
   "feature-watch": dict(
     kick="Live", title="Watch the lead<br>and every AI work",
-    text="Your request, what the lead is doing now, and every step in plain words.",
-    shot="live.png", crop=(262, 70, 1380, 470), scale=0.86, win=(620, 180), bar="tribaton · Live",
-    marks=[((360, 125, 692, 143), "What the lead is doing now"),
-           ((311, 156, 711, 177), "Your request"),
-           ((311, 199, 1349, 447), "Each step in plain words")]),
+    text="One sentence tells the story. The line below slides along as the work moves.",
+    shot="live.png", crop=(270, 70, 1380, 420), scale=0.86, win=(620, 200), bar="tribaton · Live",
+    marks=[((360, 125, 512, 142), "What the lead is doing now"),
+           ((311, 159, 910, 250), "The whole story in plain words"),
+           ((311, 267, 1349, 387), "Each step, and the jobs it handed out")]),
   "feature-tree": dict(
     kick="Flow", title="Who does what,<br>and where it moved",
     text="The lead hands out jobs. When an AI runs out, the job moves on, and you see it.",
-    shot="flow.png", crop=(290, 80, 1372, 630), scale=0.88, win=(600, 120), bar="tribaton · Flow",
-    marks=[((1045, 474, 1348, 531), "Gemini ran out of quota"),
-           ((727, 566, 909, 590), "The job moved on by itself"),
-           ((312, 474, 615, 531), "Claude finishes it")]),
+    shot="flow.png", crop=(290, 300, 1372, 840), scale=0.88, win=(600, 120), bar="tribaton · Flow",
+    marks=[((1045, 631, 1348, 688), "Gemini ran out of quota"),
+           ((727, 792, 909, 816), "The job moved on by itself"),
+           ((312, 701, 615, 758), "Claude finishes it")]),
   "feature-sessions": dict(
     kick="Chats", title="Every chat<br>in one window",
     text="Each chat that uses Tribaton gets a row. Pick one to focus, or watch them all.",
