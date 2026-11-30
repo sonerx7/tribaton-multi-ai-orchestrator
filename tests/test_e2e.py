@@ -194,6 +194,48 @@ class E2E(unittest.TestCase):
         self.assertEqual(self.job("t-child")["session"], "chat-42")
 
 
+    def test_failed_task_is_not_a_quota_problem(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("busy_fail"))
+        self.run_cli("run", "busy", "--tier", "light", "--worker", "claude", "--text", "Goal: x", "--id", "t-busy",
+                     "--workdir", str(self.work), env=env)
+        job = self.job("t-busy")
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual([(h["worker"], h["outcome"]) for h in job["hops"]], [("claude", "failed")])
+        workers = json.loads((self.home / "workers.json").read_text())
+        self.assertFalse(workers["claude"].get("cooldown_until"), "a worker that answered must not rest")
+
+    def test_show_prints_any_character_through_a_pipe(self):
+        d = self.home / "jobs" / "t-tick"
+        d.mkdir(parents=True)
+        (d / "job.json").write_text(json.dumps({"id": "t-tick", "name": "tick", "status": "done"}), encoding="utf-8")
+        (d / "out.txt").write_text("✓ all checks pass", encoding="utf-8")
+        env = {k: v for k, v in self.env.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+        p = subprocess.run([sys.executable, str(ROOT / "tribaton.py"), "show", "t-tick"], env=env,
+                           capture_output=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("✓ all checks pass", p.stdout.decode("utf-8"))
+
+    def test_clean_never_deletes_an_unreadable_job(self):
+        for jid, text in (("t-bad", "{not json"), ("t-nostatus", '{"id": "t-nostatus"}')):
+            (self.home / "jobs" / jid).mkdir(parents=True)
+            (self.home / "jobs" / jid / "job.json").write_text(text, encoding="utf-8")
+        self.run_cli("clean", "--all")
+        self.assertTrue((self.home / "jobs" / "t-bad").exists())
+        self.assertTrue((self.home / "jobs" / "t-nostatus").exists())
+
+    def test_dependency_that_failed_fails_the_waiting_job(self):
+        d = self.home / "jobs" / "t-dep"
+        d.mkdir(parents=True)
+        (d / "job.json").write_text(json.dumps({"id": "t-dep", "name": "parent", "status": "failed"}))
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("claude_ok"))
+        p = self.run_cli("run", "kid", "--tier", "light", "--worker", "claude", "--text", "Goal: x", "--id", "t-kid",
+                         "--after", "t-dep", "--workdir", str(self.work), env=env)
+        self.assertNotEqual(p.returncode, 0)
+        job = self.job("t-kid")
+        self.assertEqual((job["status"], job["worker"]), ("failed", ""))
+        self.assertIn("dependency parent did not succeed", job["summary"])
+
+
 class Api(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -255,6 +297,24 @@ class Api(unittest.TestCase):
     def test_verify_from_window(self):
         self.assertTrue(self.post("/api/job/t-api/verify", {"ok": True, "note": "looks right"})["ok"])
         self.assertEqual(self.t.load_job("t-api")["status"], "verified")
+
+    def test_foreign_host_header_is_refused(self):  # DNS rebinding: a page on evil.example pointed at 127.0.0.1
+        for method, data in (("GET", None), ("POST", b"{}")):
+            req = urllib.request.Request(self.base + "/api/state", data=data, method=method,
+                                         headers={"Host": "evil.example:7337", "X-Tribaton": "1"})
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(req, timeout=10)
+            self.assertEqual(cm.exception.code, 403)
+
+    def test_bad_ids_and_bodies(self):
+        for bad in ("../x", "*", "t-api%2F..%2F.."):
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self.get(f"/api/log?id={bad}&from=0")
+            self.assertEqual(cm.exception.code, 404)
+        for path, body in (("/api/job/t-api/verify", [1]), ("/api/settings", "fast"), ("/api/clean", 5)):
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self.post(path, body)
+            self.assertEqual(cm.exception.code, 400, path)
 
     def test_ui_served_and_nothing_outside(self):
         self.assertIn("<html", self.get("/").lower())

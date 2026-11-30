@@ -126,7 +126,7 @@ tribaton ui --size 1400x860
 tribaton ui --browser
 ```
 
-**Canlı (Live)** - Her AI için bir panel: durum, çalışan iş, limite göre ilerleme çubuğu ve worker'ın canlı çıktısı. Düğmeler: Stop, başka AI'da Retry, Accept, Reject.
+**Genel Bakış** - Liderin hikâyesi (ne üzerinde çalışıyor, şu an ne yapıyor, her iş nereye gitti) kayan bir çizgide; altında worker kartları, çalışan işe tıklayınca canlı adımları açılır.
 
 ![Canlı](docs/img/feature-watch.png)
 
@@ -136,9 +136,9 @@ tribaton ui --browser
 
 **Board** - Lead, her AI için bir şerit ve her iş bir düğüm olarak görünür. Düğmeye tıklayınca rapor, token ve deneme sayısı açılır.
 
-**Stats** - Model başına başarı oranı, süre ve token. Geçmişinizden çıkan öneriler ve lead yerine worker'ların işlediği token sayısı.
+**Geçmiş** - Tüm işler bir tabloda; üstte bugünün sayıları: iş, başarı oranı, liderden alınan token.
 
-![Stats](docs/screenshots/stats.png)
+![Geçmiş](docs/screenshots/history.png)
 
 **Settings** - Hız modu, AI başına subagent modu, subagent sınırı ve aynı anda çalışan iş sınırı.
 

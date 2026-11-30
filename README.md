@@ -20,7 +20,7 @@ small watch-tower window.
 
 ![How it works: brief, pick, run live, check](docs/img/how-it-works.png)
 
-![Live: see what each AI is doing](docs/img/feature-watch.png)
+![Overview: what the lead and each AI are doing](docs/img/feature-watch.png)
 
 ![Flow: who does what, and where it moved](docs/img/feature-tree.png)
 
@@ -77,7 +77,7 @@ flowchart LR
 - **Quota fallback** - a worker that answers `429`, `quota`, `rate limit` or `not logged in` cools down for 30 minutes
   and the next candidate takes the job, without the lead doing anything.
 - **Hard limits** - every job is killed with its whole process tree 90 s after its time limit.
-- **Watch tower** - a separate app window (Flow, Live, History, Stats, Settings) with one live panel per AI: the running job, a progress bar against its
+- **Watch tower** - a separate app window (Overview, Timeline, History, Settings) with one live panel per AI: the running job, a progress bar against its
   limit, and the worker's output streaming in a terminal view. Stop, retry on another AI, accept or reject from there.
 - **Board and stats** - a node graph of the lead, the worker lanes, the jobs and their dependencies; per-model success
   rate, time and tokens; routing suggestions from your own history; an "offloaded from the lead" counter.
@@ -259,13 +259,11 @@ tribaton ui --browser       # a normal browser tab
 tribaton ui --stop          # stop the background window server (jobs keep running)
 ```
 
-| Flow | Live (narrow, Turkish) | History |
+| Overview | Timeline | History |
 | --- | --- | --- |
-| ![flow](docs/screenshots/flow.png) | ![live](docs/screenshots/live-small-tr.png) | ![history](docs/screenshots/history.png) |
+| ![overview](docs/screenshots/flow.png) | ![timeline](docs/screenshots/timeline.png) | ![history](docs/screenshots/history.png) |
 
-- **Live** - one panel per AI: availability, the running job with a progress bar against its limit, and the worker's
-  live output. Claude and Codex stream as they work; Antigravity reports at the end, so its panel shows a working
-  indicator until then. Buttons: Stop, Retry on another AI, Accept, Reject.
+- **Overview** - the lead's story (what it works on, what it does now, where each job went) on a sliding line; worker cards below, a running job opens its live steps in place.
 - **Sessions bar** - one chip per lead chat (every editor window and chat that uses Tribaton): title, lead AI, app,
   running and queued counts. Pick one to filter every view.
 - **Flow** - the lead, the three AIs and the jobs moving between them; click a job for its whole path. The lineage of jobs: dependencies, retries, races, fallback chains and changed files; click a node to
@@ -274,8 +272,7 @@ tribaton ui --stop          # stop the background window server (jobs keep runni
   (its subagent tool is blocked); for Codex and Gemini it is an instruction in the brief.
 - **Board** - the lead, a lane per AI, every job as a node, dependency arrows and race groups. Click a node for its
   report, tokens and tries.
-- **Stats** - per-model success rate, time and tokens, suggestions from your own history, and how many tokens the
-  workers handled instead of the lead.
+- **History** - every job in a table, with today's numbers on top: jobs, success rate, tokens kept off the lead.
 - Desktop notification when a job ends (the bell asks for permission once). English or Turkish from your system
   language, switchable.
 

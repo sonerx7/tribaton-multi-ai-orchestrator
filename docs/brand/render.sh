@@ -1,11 +1,12 @@
 #!/bin/sh
-# Regenerate the brand PNGs from docs/brand/src/*.html with headless Edge.
+# Regenerate the brand PNGs from docs/brand/src/*.html with headless Chrome.
 # Usage (Git Bash, any cwd): sh docs/brand/render.sh [all|icon|hero|how-it-works|feature-watch|...]
-E="/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+E="${CHROME:-/c/Program Files/Google/Chrome/Application/chrome.exe}"
+PROFILE="$(cygpath -w "${TEMP:-$HOME}")\\tb-chrome-render"  # absolute, throw-away profile
 R="$(cd "$(dirname "$0")/../.." && pwd -W)"
 WHAT="${1:-all}"
 shot() { # page size out scale
-  "$E" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor="$4" \
+  "$E" --headless=new --user-data-dir="$PROFILE" --disable-gpu --hide-scrollbars --force-device-scale-factor="$4" \
     --default-background-color=00000000 --window-size="$2" --screenshot="$R/$3" \
     "file:///$R/docs/brand/src/$1" 2>/dev/null
 }

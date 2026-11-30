@@ -6,12 +6,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 CARDS = {
   "feature-watch": dict(
-    kick="Live", title="Watch the lead<br>and every AI work",
+    kick="Overview", title="Watch the lead<br>and every AI work",
     text="One sentence tells the story. The line below slides along as the work moves.",
-    shot="live.png", crop=(270, 70, 1380, 420), scale=0.86, win=(620, 200), bar="tribaton · Live",
-    marks=[((360, 125, 512, 142), "What the lead is doing now"),
-           ((311, 159, 910, 250), "The whole story in plain words"),
-           ((311, 267, 1349, 387), "Each step, and the jobs it handed out")]),
+    shot="flow.png", crop=(330, 80, 1330, 450), scale=0.86, win=(620, 200), bar="tribaton · Overview",
+    marks=[((361, 193, 962, 285), "The whole story in plain words"),
+           ((361, 302, 1300, 421), "Each step, newest on the right"),
+           ((381, 373, 713, 419), "Jobs it handed out")]),
   "feature-tree": dict(
     kick="Flow", title="Who does what,<br>and where it moved",
     text="The lead hands out jobs. When an AI runs out, the job moves on, and you see it.",

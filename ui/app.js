@@ -6,11 +6,11 @@ const FINAL = ["done", "failed", "killed", "verified", "rejected"];
 const PROBLEM = ["failed", "killed", "rejected"];
 const TIER_LIMIT = { light: 300, medium: 900, heavy: 1800 }; // seconds; fallback only, jobs carry their own `minutes`
 const MAX_LINES = 300, TRAY_MAX = 8;
-const TABS = ["flow", "timeline", "live", "history", "stats", "settings"];
-const OLD_TAB = { watch: "live", tree: "flow", board: "history" };
+const TABS = ["flow", "timeline", "history", "settings"];
+const OLD_TAB = { overview: "flow", live: "flow", watch: "flow", tree: "flow", board: "history", stats: "history" };
 const PRESETS = { normal: { subagents: "off", max_subagents: 0, max_parallel: 1 }, auto: { subagents: "auto", max_subagents: 3, max_parallel: 2 }, fast: { subagents: "on", max_subagents: 5, max_parallel: 3 } };
 const NS = "http://www.w3.org/2000/svg";
-const S = { state: null, stats: null, tab: "flow", project: "", session: "", selected: null, demo: false, offline: false, tOff: 0,
+const S = { open: {}, evOpen: false, state: null, stats: null, tab: "flow", project: "", session: "", selected: null, demo: false, offline: false, tOff: 0,
   side: true, sideOpen: false, settings: null, saveMsg: {}, logs: {}, feeds: {}, reject: {}, prev: null, notif: false, sig: {},
   hf: { st: "all", ai: "", q: "" }, dlog: {}, userAt: 0, trayAll: false };
 const $ = id => document.getElementById(id);
@@ -82,6 +82,9 @@ const ICON = {
   find: "M11 17a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M15.5 15.5L20 20",
   wait: "M12 7v5l3 2 M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
   stop: "M7 7h10v10H7z",
+  eye: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z",
+  eyeoff: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z M4 4l16 16",
+  more: "M6 12h.01 M12 12h.01 M18 12h.01",
   build: "M4 20h16 M6 20v-8h12v8 M9 12V8h6v4 M12 4v4",
   back: "M9 7L4 12l5 5 M4 12h11a5 5 0 0 1 0 10"
 };
@@ -197,25 +200,37 @@ async function api(method, url, body) {
   if (S.demo) return Demo.api(method, url, body);
   const opt = { method, cache: "no-store", headers: {} };
   if (method === "POST") { opt.headers = { "X-Tribaton": "1", "Content-Type": "application/json" }; opt.body = JSON.stringify(body || {}); }
-  const r = await fetch(url, opt);
+  const ac = typeof AbortController === "function" ? new AbortController() : null, to = ac && setTimeout(() => ac.abort(), 8000); // a hung server must not stall the poll loop
+  if (ac) opt.signal = ac.signal;
+  let r; try { r = await fetch(url, opt); } finally { clearTimeout(to); }
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
 async function act(path, body) { try { await api("POST", path, body); } catch (e) {} S.sig = {}; poll(); }
 
 // ---------- polling ----------
-async function poll() {
+// one request at a time: a call while one is in flight is folded into it
+let polling = null;
+function poll() { if (!polling) polling = pollOnce().finally(() => { polling = null; }); return polling; }
+function pollLoop() { poll().finally(() => setTimeout(pollLoop, S.offline && !S.demo ? 5000 : 1500)); }
+function pruneLogs() { // forget logs and feeds of jobs the server no longer lists, so memory stays flat
+  const ids = new Set(((S.raw && S.raw.jobs) || []).map(j => j.id));
+  Object.keys(S.logs).forEach(id => { if (!ids.has(id)) delete S.logs[id]; });
+  Object.keys(S.feeds).forEach(id => { if (!ids.has(id) && !S.feeds[id].isConnected) delete S.feeds[id]; });
+  Object.keys(S.dlog).forEach(id => { if (!ids.has(id)) delete S.dlog[id]; });
+}
+async function pollOnce() {
   try {
-    S.state = await api("GET", "/api/state");
+    S.raw = S.state = await api("GET", "/api/state");
     S.offline = false;
     S.tOff = S.demo ? 0 : (Date.parse(S.state.now) - Date.now()) || 0;
   } catch (e) {
-    if (!S.state || S.demo) { S.demo = true; S.offline = true; S.tOff = 0; S.state = Demo.api("GET", "/api/state"); }
+    if (!S.state || S.demo) { S.demo = true; S.offline = true; S.tOff = 0; S.raw = S.state = Demo.api("GET", "/api/state"); }
     else S.offline = true;
   }
   if (S.state && S.state.settings) S.settings = S.state.settings;
   else if (!S.settings && !S.settingsTried) { S.settingsTried = true; try { S.settings = await api("GET", "/api/settings"); } catch (e) {} }
-  if (S.tab === "stats") { try { S.stats = await api("GET", "/api/stats"); } catch (e) {} }
+  pruneLogs();
   detectFinals();
   render();
   pollLogs();
@@ -229,7 +244,7 @@ async function pollLogs() {
       const r = await api("GET", "/api/log?id=" + encodeURIComponent(j.id) + "&from=" + L.off);
       L.asked = true;
       if (typeof r.next === "number") L.off = r.next;
-      if (r.text) { const first = !L.got; L.got = true; appendLog(j.id, r.text); if (first && S.tab === "live") { S.sig.live = ""; render(); } }
+      if (r.text) { const first = !L.got; L.got = true; appendLog(j.id, r.text); if (first && S.tab === "flow") render(); }
     } catch (e) {}
     L.busy = false;
   }));
@@ -294,11 +309,12 @@ const narrow = () => innerWidth < 800;
 function setTab(tab) {
   S.tab = tab; S.selected = null; S.step = null;
   try { localStorage.setItem("tb_tab", tab); } catch (e) {}
-  if (tab === "stats") api("GET", "/api/stats").then(r => { S.stats = r; S.sig.stats = ""; render(); }).catch(() => {});
   render();
 }
 function renderChrome() {
   const m = $("mode"); m.textContent = "";
+  const cur = S.session && ((S.raw && S.raw.sessions) || []).find(x => x.id === S.session);
+  if (cur) { const c = btn("showchip", null, () => setSession(""), T("allChats")); c.append(h("span", "", T("showing", sessTitle(cur))), h("b", "", "\u00d7")); m.appendChild(c); }
   if (S.demo) m.appendChild(h("span", "badge", S.offline ? T("offline") : T("demo")));
   $("dot").className = "dot" + (S.offline && !S.demo ? " off" : "");
   $("upd").textContent = new Date(nowMs()).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" });
@@ -313,6 +329,7 @@ function renderChrome() {
   $("lang").textContent = T("langBtn");
   $("sideTg").title = T("toggleSide");
   TABS.forEach(k => $("v-" + k).classList.toggle("on", k === S.tab));
+  document.body.classList.toggle("tab-tl", S.tab === "timeline");
   document.body.classList.toggle("side-off", !narrow() && !S.side);
   document.body.classList.toggle("side-open", narrow() && S.sideOpen);
 }
@@ -333,7 +350,7 @@ function unhide(id) { delete HID[id]; saveHid(); $("side").dataset.sig = ""; ren
 function sideMenu(e, x) {
   e.preventDefault(); closeMenu();
   const m = h("div", "cmenu"); m.id = "cmenu";
-  m.append(btn("mi", T("hide"), () => { closeMenu(); hideChats([x.id]); }), btn("mi", T("hideIdle"), () => { closeMenu(); hideChats(sessionsAll().filter(y => !working(y)).map(y => y.id)); }), btn("mi bad", T("removeGood"), () => { closeMenu(); sheet(sessTitle(x), [[T("removeGood"), T("removeGoodD"), () => cleanUp({ session: x.id })]]); }));
+  m.append(isHidden(x) ? btn("mi", T("unhide"), () => { closeMenu(); unhide(x.id); }) : btn("mi", T("hide"), () => { closeMenu(); hideChats([x.id]); }), btn("mi", T("hideIdle"), () => { closeMenu(); hideChats(sessionsAll().filter(y => !working(y)).map(y => y.id)); }), btn("mi bad", T("removeGood"), () => { closeMenu(); sheet(sessTitle(x), [[T("removeGood"), T("removeGoodD"), () => cleanUp({ session: x.id })]]); }));
   Object.assign(m.style, { left: Math.min(e.clientX, innerWidth - 220) + "px", top: e.clientY + "px" });
   document.body.appendChild(m);
   setTimeout(() => addEventListener("click", closeMenu, { once: true }), 0);
@@ -365,7 +382,7 @@ function sheet(title, items) { // small calm dialog; each item = [label, explana
 function closeSheet() { const e = $("sheet"); if (e) e.remove(); }
 function closeMenu() { const m = $("cmenu"); if (m) m.remove(); }
 function renderSide() {
-  const side = $("side"), ss = sessionsAll();
+  const side = $("side"), ss = (S.raw && S.raw.sessions) || sessionsAll(); // the sidebar sees hidden chats too
   if (S.session && ss.length && !ss.some(x => x.id === S.session)) S.session = "";
   const sig = JSON.stringify([LANG, S.session, S.showHidden, S.showEarlier, HID, ss.map(x => [x.id, x.title, x.running, x.queued, x.failed, x.step, x.doing, isBusy(x), ago(x.doing_t || x.step_t || x.last)])]);
   if (side.dataset.sig === sig) return; side.dataset.sig = sig; side.textContent = "";
@@ -382,26 +399,36 @@ function renderSide() {
     r.title = [sessTitle(x), x.project, wname(x.lead), x.app].filter(Boolean).join(" · ") + (x.failed ? " · " + T("problemsN", x.failed) : "");
     r.append(dot, h("span", "stx", null, [h("b", "", sessTitle(x)), h("span", "", (x.doing ? [plain(x.doing), ago(x.doing_t)] : x.step ? [cut(x.step, 60), ago(x.step_t || x.last)] : [x.app, ago(x.last)]).filter(Boolean).join(" · "))]));
     if (badge) r.appendChild(h("span", "sbad", badge));
-    if (cls === "hid") { const u = btn("sx un", T("unhide"), e => { e.stopPropagation(); unhide(x.id); }); r.appendChild(u); }
+    if (cls === "hid") { r.appendChild(h("span", "hidmark", null, [icon("eyeoff")])); r.oncontextmenu = e => sideMenu(e, x); }
     else { const xb = btn("sx", "×", e => { e.stopPropagation(); hideChats([x.id]); }, T("hide")); r.appendChild(xb); r.oncontextmenu = e => sideMenu(e, x); }
     if (solo && !x.running && !x.queued) r.classList.add("solo-s"); if (isBusy(x)) r.classList.add("busy");
     return r;
   };
   side.appendChild(row(null)); side.appendChild(h("div", "ssep"));
-  const sorted = ss.slice().sort((a, b) => lastAct(b) - lastAct(a)), vis = sorted.filter(x => !isHidden(x)), hid = sorted.filter(isHidden);
+  const sorted = ss.slice().sort((a, b) => lastAct(b) - lastAct(a)), hid = sorted.filter(isHidden), vis = sorted.filter(x => S.showHidden || !isHidden(x));
   const recent = vis.filter(x => working(x) || nowMs() - lastAct(x) < 12 * 3600000), earlier = vis.filter(x => !recent.includes(x));
-  recent.forEach(x => side.appendChild(row(x)));
+  const put = x => side.appendChild(row(x, isHidden(x) ? "hid" : ""));
+  recent.forEach(put);
   if (earlier.length) {
     side.appendChild(btn("sfold", (S.showEarlier ? "▾ " : "▸ ") + T("earlierN", earlier.length), () => { S.showEarlier = !S.showEarlier; render(); }));
-    if (S.showEarlier) earlier.forEach(x => side.appendChild(row(x)));
+    if (S.showEarlier) earlier.forEach(put);
   }
   if (!ss.length) side.appendChild(h("p", "smute", T("noChats")));
-  const foot = h("div", "sfoot");
-  if (vis.some(x => !working(x))) foot.appendChild(btn("slink", T("clearFinished"), () => hideChats(vis.filter(x => !working(x)).map(x => x.id))));
-  foot.appendChild(btn("slink", T("clearHist"), () => sheet(T("clearHistT"), [[T("c7"), T("c7D"), () => cleanUp({ days: 7 })], [T("c1"), T("c1D"), () => cleanUp({ days: 1 })], [T("cAll"), T("cAllD"), () => cleanUp({ all: true })]])));
-  if (hid.length) foot.appendChild(btn("slink", (S.showHidden ? T("hideHidden") : T("showHiddenN", hid.length)), () => { S.showHidden = !S.showHidden; render(); }));
+  const foot = h("div", "sbottom");
+  const eye = btn("rbtn" + (S.showHidden ? " on" : ""), null, () => { S.showHidden = !S.showHidden; try { localStorage.setItem("tb_showhid", S.showHidden ? "1" : "0"); } catch (e) {} render(); }, S.showHidden ? T("hideHidden") : T("showHiddenN", hid.length));
+  eye.appendChild(icon(S.showHidden ? "eye" : "eyeoff")); if (hid.length) eye.appendChild(h("span", "rcount", String(hid.length)));
+  const more = btn("rbtn", null, e => {
+    e.stopPropagation(); closeMenu();
+    const m = h("div", "cmenu"); m.id = "cmenu"; const r = more.getBoundingClientRect();
+    const idle = vis.filter(x => !working(x) && !isHidden(x));
+    if (idle.length) m.appendChild(btn("mi", T("clearFinished"), () => { closeMenu(); hideChats(idle.map(x => x.id)); }));
+    m.appendChild(btn("mi", T("clearHist"), () => { closeMenu(); sheet(T("clearHistT"), [[T("c7"), T("c7D"), () => cleanUp({ days: 7 })], [T("c1"), T("c1D"), () => cleanUp({ days: 1 })], [T("cAll"), T("cAllD"), () => cleanUp({ all: true })]]); }));
+    Object.assign(m.style, { left: r.left + "px", top: Math.max(8, r.top - 8 - 90) + "px" });
+    document.body.appendChild(m); setTimeout(() => addEventListener("click", closeMenu, { once: true }), 0);
+  }, T("moreActions"));
+  more.appendChild(icon("more"));
+  foot.append(eye, more);
   side.appendChild(foot);
-  if (S.showHidden) hid.forEach(x => side.appendChild(row(x, "hid")));
 }
 
 // ---------- shared: worker state + action buttons ----------
@@ -499,9 +526,14 @@ function updateFlow(stage) {
   leadSteps(stage.querySelector(".lsteps"));
   const tt = S.state.totals || {}, td = jobsAll().filter(j => isToday(j.created || j.started)), sr = tt.success_rate;
   const today = stage.querySelector(".today"); today.textContent = "";
-  today.append(h("span", "lbl", T("today")), h("span", "", T("todayJobs", tt.runs_today != null ? tt.runs_today : td.length)));
-  if (tt.offloaded_tokens) today.appendChild(h("span", "", T("keptOff", fmtN(tt.offloaded_tokens))));
-  if (sr != null) today.appendChild(h("span", "", T("successP", Math.round(sr * (sr <= 1 ? 100 : 1)) + "%")));
+  // one chat selected (or chats hidden): count only what is shown; otherwise the server totals
+  const scoped = !!S.session || (S.raw && S.raw !== S.state), js = jobsOf(), fin = js.filter(j => FINAL.includes(j.status) && isToday(j.ended || j.started));
+  const nJobs = scoped ? js.filter(j => isToday(j.created || j.started)).length : (tt.runs_today != null ? tt.runs_today : td.length);
+  const toks = scoped ? js.filter(j => isToday(j.created || j.started)).reduce((a, j) => a + ((j.tokens || {}).total || 0), 0) : tt.offloaded_tokens;
+  const rate = scoped ? (fin.length ? fin.filter(j => j.status === "verified" || j.status === "done").length / fin.length : null) : sr;
+  today.append(h("span", "lbl", T("today")), h("span", "", T("todayJobs", nJobs)));
+  if (toks) today.appendChild(h("span", "", T("keptOff", fmtN(toks))));
+  if (rate != null) today.appendChild(h("span", "", T("successP", Math.round(rate * (rate <= 1 ? 100 : 1)) + "%")));
   // a chat that works without handing out jobs
   const solo = stage.querySelector(".solo"), ses = S.session && sessionsAll().find(x => x.id === S.session);
   // never say "all quiet" while a lead is busy: the Lead card already shows its live work
@@ -537,7 +569,7 @@ function updateFlow(stage) {
   const put = (j, parent) => {
     want[j.id] = 1;
     let e = F.tok[j.id]; const k = JSON.stringify([LANG, j.status, j.worker, j.group, j.after, j.name]);
-    if (!e) { e = F.tok[j.id] = h("button", "tok"); e.type = "button"; e.onclick = () => openJob(j.id); e.dataset.id = j.id; if (!first && !known[j.id]) born.push(e); }
+    if (!e) { e = F.tok[j.id] = h("button", "tok"); e.type = "button"; e.onclick = () => { const jj = jobById(j.id); if (jj && jj.status === "running") { S.open[j.id] = !S.open[j.id]; render(); } else openJob(j.id); }; e.dataset.id = j.id; if (!first && !known[j.id]) born.push(e); }
     if (e._k !== k) { e._k = k; fillToken(e, j); }
     if (e.parentNode !== parent) { if (e.parentNode && pre[j.id]) moved.push(j.id); parent.appendChild(e); }
   };
@@ -563,7 +595,20 @@ function updateFlow(stage) {
   stage._ghosts = ghosts;
   workersAll().forEach(w => { const c = stage.querySelector('.aic[data-w="' + w.id + '"]'); c.classList.toggle("has", !!c.querySelector(".aib").firstChild); });
   // done list
+  // a running job opened inline shows its live steps right under it
+  stage.querySelectorAll(".tokx").forEach(x => { if (!S.open[x.dataset.id] || !F.tok[x.dataset.id] || !F.tok[x.dataset.id].isConnected) x.remove(); });
+  run.forEach(j => {
+    const e = F.tok[j.id]; if (!e || !S.open[j.id]) return; e.classList.add("open");
+    let x = e.nextSibling && e.nextSibling.classList && e.nextSibling.classList.contains("tokx") ? e.nextSibling : null;
+    if (!x) { x = h("div", "tokx"); x.dataset.id = j.id; e.after(x); }
+    const L = S.logs[j.id] || {}, k = (L.got ? 1 : 0) + "|" + LANG;
+    if (x.dataset.k !== k) { x.dataset.k = k; x.textContent = "";
+      x.append(L.got ? feed(j.id) : h("div", "feed quiet", null, [h("span", "pulse"), h("span", "", L.asked ? T("workingSilent") : T("starting"))]),
+        h("div", "acts", null, [btn("btn quiet", T("stop"), () => act("/api/job/" + j.id + "/stop", {})), btn("btn quiet", T("details"), () => openJob(j.id))])); }
+  });
+  Object.keys(F.tok).forEach(id => { if (!S.open[id]) F.tok[id].classList.remove("open"); });
   renderTray(stage);
+  renderEvents(stage);
   // animate
   moved.forEach(id => { const e = F.tok[id], a = pre[id], b = e.getBoundingClientRect(); slide(e, a.left - b.left, a.top - b.top); flash(e); follow(e); });
   born.forEach(e => { flash(e); follow(e); });
@@ -702,6 +747,16 @@ function leadSteps(box) {
   card.classList.toggle("hero", hero);
   box.style.display = box.firstChild ? "" : "none";
 }
+function renderEvents(stage) { // the one "What happened" list, folded by default
+  let d = stage.querySelector(".events"); if (!d) { d = h("details", "events"); d.open = !!S.evOpen; d.ontoggle = () => { S.evOpen = d.open; }; stage.appendChild(d); }
+  const names = {}; jobsAll().forEach(j => { names[j.id] = j; });
+  const evs = ((S.state.events) || []).filter(e => !names[e.job] || ((!S.project || names[e.job].project === S.project) && (!S.session || names[e.job].session === S.session)))
+    .slice().sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 10);
+  const sig = JSON.stringify([LANG, evs.map(e => e.t + e.text)]); if (d.dataset.sig === sig) return; d.dataset.sig = sig; d.textContent = "";
+  d.appendChild(h("summary", "lbl", T("events")));
+  evs.forEach(e => d.appendChild(h("div", "ev " + (e.kind || ""), null, [h("time", "", hhmm(e.t)), h("span", "", null, [names[e.job] ? h("b", "", names[e.job].name) : null, h("span", "", plain(e.text || ""))])])));
+  if (!evs.length) d.appendChild(h("div", "rest", T("noEvents")));
+}
 function slide(e, dx, dy) {
   if (!e.animate || (!dx && !dy)) return;
   e.style.zIndex = 5;
@@ -775,7 +830,7 @@ function drawWires() {
 
 // ---------- timeline view: one line per chat flowing right, handed-out jobs branch off and merge back ----------
 const TLZ = { m10: 600, h1: 3600, day: 0 }; // seconds shown across the screen; 0 = since midnight
-const TLS = { zoom: "h1", pause: 0, x: -1, raf: 0 };
+const TLS = { zoom: "fit", pause: 0, x: -1, raf: 0 };
 const tms = iso => { const v = Date.parse(iso); return isFinite(v) ? v : null; };
 function tlModel() { // rows of chats with their steps and job branches, in ms
   const ss = sessionsAll(), now = nowMs(), dayStart = new Date(now).setHours(0, 0, 0, 0);
@@ -792,7 +847,7 @@ function tlModel() { // rows of chats with their steps and job branches, in ms
     const lanes = []; // greedy lanes so bars never overlap
     jobs.forEach(b => { let k = lanes.findIndex(e => e < b.t0 - 30000); if (k < 0) { k = lanes.length; lanes.push(0); } lanes[k] = b.t1; b.lane = k; });
     n += steps.length + jobs.length;
-    const first = Math.min(...steps.map(s => s.t), ...jobs.map(b => b.t0), ses ? (tms(ses.first) || now) : now);
+    const first = steps.length || jobs.length ? Math.min(...steps.map(s => s.t), ...jobs.map(b => b.t0)) : ses ? (tms(ses.first) || now) : now;
     return { id, ses, title: ses ? sessTitle(ses) : T("tlOther"), lead, steps: steps.slice(-200), jobs, lanes: Math.max(1, lanes.length), first };
   }).filter(r => r.steps.length || r.jobs.length || (r.ses && isBusy(r.ses)));
   const t0 = Math.max(Math.min(...rows.map(r => r.first), now - 600000), now - 86400000);
@@ -803,95 +858,170 @@ function renderTimeline() {
   if (!root.querySelector(".tlbar")) {
     root.textContent = "";
     const seg = h("div", "seg tlzoom");
-    [["m10", "z10"], ["h1", "z1h"], ["day", "zday"]].forEach(([k, l]) => { const b = btn("", T(l), () => { TLS.zoom = k; TLS.pause = 0; seg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); renderTimeline(); }); b.dataset.k = k; seg.appendChild(b); });
-    const now = btn("btn tlnow", T("tlNow"), () => { TLS.pause = 0; renderTimeline(true); });
-    const wrap = h("div", "tlwrap"), names = h("div", "tlnames");
+    [["fit", "zfit"], ["m10", "z10"], ["h1", "z1h"], ["day", "zday"]].forEach(([k, l]) => { const b = btn("", T(l), () => { TLS.zoom = k; TLS.pause = 0; renderTimeline(); }); b.dataset.k = k; seg.appendChild(b); });
+    const now = btn("btn tlnow", T("tlNow"), () => { TLS.pause = 0; drawTimeline(true); });
+    const wrap = h("div", "tlwrap"), names = h("div", "tlnames"), mini = h("div", "tlmini");
+    wrap.append(h("div", "tlaxis"), h("div", "tlbody"));
     wrap.addEventListener("wheel", e => {
       TLS.pause = Date.now() + 10000;
-      if (e.ctrlKey) { e.preventDefault(); const o = ["m10", "h1", "day"], i = o.indexOf(TLS.zoom) + (e.deltaY > 0 ? 1 : -1); if (o[i]) { TLS.zoom = o[i]; renderTimeline(); } }
+      if (e.ctrlKey) { e.preventDefault(); const o = ["m10", "h1", "fit", "day"], i = o.indexOf(TLS.zoom) + (e.deltaY > 0 ? 1 : -1); if (o[i]) { TLS.zoom = o[i]; renderTimeline(); } }
     }, { passive: false });
     ["pointerdown", "touchstart"].forEach(k => wrap.addEventListener(k, () => { TLS.pause = Date.now() + 10000; }, { passive: true }));
-    wrap.addEventListener("scroll", () => { if (!TLS.raf) TLS.raf = requestAnimationFrame(() => { TLS.raf = 0; drawTimeline(false); }); }, { passive: true });
-    root.append(h("div", "tlbar", null, [seg, h("span", "sp"), now]), h("div", "tlbox", null, [names, wrap]));
+    wrap.addEventListener("scroll", () => { names.scrollTop = wrap.scrollTop; if (!TLS.raf) TLS.raf = requestAnimationFrame(() => { TLS.raf = 0; drawTimeline(false); }); }, { passive: true });
+    const pan = e => { const r = mini.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); TLS.pause = Date.now() + 10000; if (TLS.map) wrap.scrollLeft = TLS.map(f) - wrap.clientWidth / 2; };
+    mini.addEventListener("pointerdown", e => { pan(e); mini.setPointerCapture(e.pointerId); mini.onpointermove = pan; });
+    mini.addEventListener("pointerup", () => { mini.onpointermove = null; });
+    root.append(h("div", "tlbar", null, [seg, now]), h("div", "tlbox", null, [names, wrap]), mini);
   }
   root.querySelectorAll(".tlzoom button").forEach(b => { b.classList.toggle("on", b.dataset.k === TLS.zoom); });
   drawTimeline(true);
 }
+// swimlanes: per chat a header, a thin lead track, then one row per worker; jobs are straight bars, packed so nothing overlaps
 function drawTimeline(follow) {
-  const root = $("v-timeline"), wrap = root.querySelector(".tlwrap"), names = root.querySelector(".tlnames"); if (!wrap || S.tab !== "timeline") return;
-  const M = tlModel(), W = Math.max(300, wrap.clientWidth), one = !!S.session;
-  const span = (TLZ[TLS.zoom] || Math.max(3600, (M.now - M.dayStart) / 1000)) * 1000, pps = W / span;
-  const t0 = TLS.zoom === "day" ? Math.min(M.t0, M.dayStart) : M.t0, tEnd = M.now + span * 0.15;
-  const total = Math.min(200000, Math.max(W, (tEnd - t0) * pps)), X = t => (t - t0) * pps;
-  const LH = one ? 34 : 24, top = 34;
-  M.rows.forEach(r => { const ends = []; r.jobs.forEach(b => { // lanes in pixels so labels never overlap
-    const x0 = X(b.t0), x1 = Math.max(X(b.t1) + 24, x0 + 26 + (b.j.name.length + (b.j.model || "").length + 3) * 6.4);
-    let k = ends.findIndex(e => e < x0 - 6); if (k < 0) { k = ends.length; ends.push(0); } ends[k] = x1; b.lane = k; }); r.lanes = Math.max(1, ends.length); });
-  let y = top; const rowsY = M.rows.map(r => { const ry = y + 22; y += 44 + r.lanes * LH; return ry; });
-  const H = Math.max(y + 10, 160);
+  const root = $("v-timeline"), wrap = root.querySelector(".tlwrap"), names = root.querySelector(".tlnames"), mini = root.querySelector(".tlmini");
+  if (!wrap || S.tab !== "timeline") return;
+  const M = tlModel(), now = M.now, W = Math.max(300, wrap.clientWidth);
+  const lastOf = r => Math.max(r.first, ...r.steps.map(s => s.t), ...r.jobs.map(b => b.t1), r.ses && isBusy(r.ses) ? now : 0);
+  const rows = M.rows.filter(r => lastOf(r) > now - 86400000 && (r.id || r.jobs.some(b => b.open)));
+  const firstAct = rows.length ? Math.min(...rows.map(r => Math.min(...r.steps.map(s => s.t), ...r.jobs.map(b => b.t0), lastOf(r)))) : now - 3600000;
+  let span;
+  if (TLS.zoom === "fit") span = Math.max(300000, now - firstAct) * 1.08;
+  else if (TLS.zoom === "day") span = Math.max(3600000, now - M.dayStart) * 1.04;
+  else span = TLZ[TLS.zoom] * 1000;
+  const padL = 16, padR = 56, pps = (W - padL - padR) / span;
+  const t0 = (TLS.zoom === "fit" ? now - span : Math.min(firstAct - 60000, now - span)) - padL / pps, tEnd = now + padR / pps;
+  const total = Math.max(W, Math.min(240000, (tEnd - t0) * pps)), X = t => (t - t0) * pps;
+  const HEAD = 36, LEAD = 24, ROW = 28, BAR = 20, GAP = 14;
+  const workerOrder = workersAll().map(w => w.id);
+  // build sections: segments per worker row, greedy interval packing per worker
+  let y = 8;
+  const secs = rows.map(r => {
+    const segs = [];
+    r.jobs.forEach(b => {
+      const j = b.j; if (!j.worker && !hopsOf(j).length) return;
+      const hp = hopsOf(j);
+      const list = hp.length ? hp.map((x, i) => ({ w: x.worker, a: tms(x.started) || (i ? null : b.ts), z: tms(x.ended) || (i === hp.length - 1 ? b.t1 : null), oc: x.outcome })) : [{ w: j.worker, a: b.ts, z: b.t1 }];
+      list.forEach((s, i) => { if (!s.a) s.a = i ? list[i - 1].z || b.ts : b.ts; if (!s.z) s.z = list[i + 1] && list[i + 1].a || b.t1; });
+      list.forEach((s, i) => segs.push({ b, j, w: s.w, a: s.a, z: Math.max(s.z, s.a), last: i === list.length - 1, first: i === 0, oc: s.oc, idx: i, n: list.length }));
+    });
+    const ws = [...new Set(segs.map(s => s.w))].sort((a, b) => workerOrder.indexOf(a) - workerOrder.indexOf(b));
+    const lanes = {}; // worker -> lane end positions in px
+    segs.sort((p, q) => p.a - q.a).forEach(s => {
+      const x0 = X(s.a), xe = Math.max(X(s.z), x0 + 26), out = (xe - x0 - 14 - (FINAL.includes(s.j.status) ? 14 : 0)) / 7 < s.j.name.length; // name does not fit inside: put it beside the bar
+      const lw = Math.min(s.j.name.length, 28) * 7.2, left = out && xe + 10 + lw > total - 4;
+      const x1 = out && !left ? xe + 10 + lw : xe; s.out = out; s.left = left; s.xe = xe; const xs0 = left ? x0 - lw - 10 : x0;
+      const L = lanes[s.w] || (lanes[s.w] = []);
+      let k = L.findIndex(e => e <= xs0 - 6); if (k < 0) { k = L.length; L.push(0); } L[k] = x1; s.lane = k; s.x0 = x0; s.x1 = xe; s.xl = x1;
+    });
+    const sec = { r, segs, ws, y, leadY: y + HEAD + LEAD / 2, rowsY: {} };
+    let yy = y + HEAD + LEAD;
+    sec.lanes = {}; ws.forEach(w => { sec.rowsY[w] = yy; sec.lanes[w] = lanes[w].length; yy += lanes[w].length * ROW; });
+    sec.h = yy - y; y = yy + GAP;
+    return sec;
+  });
+  const H = Math.max(wrap.clientHeight - 30, y);
   if (follow && Date.now() > TLS.pause) wrap.scrollLeft = Math.max(0, total - W);
   const vx0 = wrap.scrollLeft - W * 0.5, vx1 = wrap.scrollLeft + W * 1.5, vis = (a, b) => b >= vx0 && a <= vx1;
-  const svg = sv("svg", { width: total, height: H, class: "tlsvg" });
-  const g = (cls) => { const e = sv("g", { class: cls }); svg.appendChild(e); return e; };
-  const grid = g("tgrid"), links = g("tlinks"), mains = g("tmains"), bars = g("tbars"), marks = g("tmarks");
-  // time axis
-  const step = TLS.zoom === "m10" ? 60000 : TLS.zoom === "h1" ? 600000 : 3600000;
-  for (let t = Math.ceil(t0 / step) * step; t < tEnd; t += step) {
+  const sel = S.selected;
+  const svg = sv("svg", { width: total, height: H, class: "tlsvg" + (sel ? " has-sel" : "") });
+  const g = cls => { const e = sv("g", { class: cls }); svg.appendChild(e); return e; };
+  const grid = g("tgrid"), back = g("tback"), ticks = g("tticks"), bars = g("tbars"), over = g("tover");
+  // time grid + sticky axis
+  const stepMs = [60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 7200000].find(s => s * pps >= 90) || 7200000;
+  const axis = sv("svg", { width: total, height: 30, class: "axsvg" });
+  for (let t = Math.ceil(t0 / stepMs) * stepMs; t < tEnd; t += stepMs) {
     const x = X(t); if (!vis(x, x)) continue;
-    grid.appendChild(sv("line", { x1: x, x2: x, y1: 22, y2: H, class: "tick" }));
-    const lab = sv("text", { x: x + 4, y: 15, class: "tlab" }); lab.textContent = hhmm(new Date(t).toISOString()); grid.appendChild(lab);
+    grid.appendChild(sv("line", { x1: x, x2: x, y1: 0, y2: H, class: "tick" }));
+    if (Math.abs(x - X(now)) < 70) continue; // keep the "now" label readable
+    const lab = sv("text", { x: x + 5, y: 19, class: "tlab" }); lab.textContent = hhmm(new Date(t).toISOString()); axis.appendChild(lab);
+    axis.appendChild(sv("line", { x1: x, x2: x, y1: 24, y2: 30, class: "tick" }));
   }
-  let count = 0;
+  const nx = X(now);
+  grid.appendChild(sv("line", { x1: nx, x2: nx, y1: 0, y2: H, class: "nowl" }));
+  axis.appendChild(sv("circle", { cx: nx, cy: 26, r: 4, class: "nowp" }));
+  const nl = sv("text", { x: nx - 6, y: 19, class: "tlab nowt", "text-anchor": "end" }); nl.textContent = T("tlNow"); axis.appendChild(nl);
   const tip = (el, text) => { const t = sv("title"); t.textContent = text; el.appendChild(t); };
-  M.rows.forEach((r, ri) => {
-    const my = rowsY[ri], col = wcol(r.lead), xs = X(r.first), xe = X(r.ses && isBusy(r.ses) ? M.now : Math.max(r.first, ...r.steps.map(s => s.t), ...r.jobs.map(b => b.t1)));
-    const ml = sv("line", { x1: Math.max(xs, vx0), x2: Math.min(xe, vx1), y1: my, y2: my, class: "mline" }); ml.style.stroke = col; mains.appendChild(ml);
-    if (r.ses && isBusy(r.ses)) { const p = sv("circle", { cx: X(M.now), cy: my, r: 5, class: "mnow" }); p.style.fill = col; mains.appendChild(p); }
+  const segEnd = {};
+  let count = 0;
+  secs.forEach(sec => {
+    const r = sec.r, col = wcol(r.lead), ly = sec.leadY;
+    back.appendChild(sv("line", { x1: Math.max(X(r.first), 0), x2: Math.min(X(lastOf(r)), total), y1: ly, y2: ly, class: "lhair" }));
+    if (r.ses && isBusy(r.ses)) { const p = sv("circle", { cx: X(now), cy: ly, r: 4, class: "lnow" }); p.style.fill = col; back.appendChild(p); }
     r.steps.forEach((s, i) => {
-      const x = X(s.t); if (!vis(x, x) || ++count > 300) return;
-      const d = sv("circle", { cx: x, cy: my, r: one ? 4.5 : 3.5, class: "sdotl" }); d.style.stroke = col;
+      const x = X(s.t); if (!vis(x, x) || ++count > 400) return;
+      const d = sv("circle", { cx: x, cy: ly, r: 3, class: "ldot" }); d.style.fill = col;
       tip(d, hhmm(new Date(s.t).toISOString()) + "  " + plain(s.text) + (s.n > 1 ? " ×" + s.n : ""));
       d.addEventListener("click", () => { S.selected = null; S.step = { row: r.id, i }; renderDrawer(); });
-      marks.appendChild(d);
+      over.appendChild(d);
     });
-    // races: bracket around sibling branches
-    const groups = {}; r.jobs.forEach(b => { if (b.j.group) (groups[b.j.group] = groups[b.j.group] || []).push(b); });
-    Object.values(groups).forEach(gs => { if (gs.length < 2) return; const x = Math.min(...gs.map(b => X(b.ts))) - 8, ys = gs.map(b => my + 22 + b.lane * LH);
-      if (!vis(x, x)) return; links.appendChild(sv("path", { d: `M${x + 4} ${Math.min(...ys)}H${x}V${Math.max(...ys)}H${x + 4}`, class: "race" }));
-      const t = sv("text", { x: x - 4, y: (Math.min(...ys) + Math.max(...ys)) / 2 + 4, class: "rlab", "text-anchor": "end" }); t.textContent = T("race"); links.appendChild(t); });
-    r.jobs.forEach(b => {
-      const j = b.j, by = my + 22 + b.lane * LH, xa = X(b.t0), xs2 = X(b.ts), xb = X(b.t1);
-      if (!vis(xa, xb + 20) || ++count > 300) return;
-      const grp = sv("g", { class: "br " + j.status }); grp.addEventListener("click", () => { S.step = null; openJob(j.id); });
-      const hp = hopsOf(j), c0 = wcol((hp[0] && hp[0].worker) || j.worker);
-      const off = sv("path", { d: `M${xa} ${my}C${xa + 10} ${my},${xa + 4} ${by},${xa + 14} ${by}`, class: "bcurve" }); off.style.stroke = c0; grp.appendChild(off);
-      // one coloured segment per AI that held the job
-      const segs = hp.length ? hp.map((x, i) => ({ w: x.worker, a: tms(x.started) || (i ? null : b.ts), z: tms(x.ended) || (i === hp.length - 1 ? b.t1 : null) })) : [{ w: j.worker, a: b.ts, z: b.t1 }];
-      segs.forEach((s, i) => { if (!s.a) s.a = i ? segs[i - 1].z || b.ts : b.ts; if (!s.z) s.z = segs[i + 1] && segs[i + 1].a || b.t1; });
-      segs.forEach((s, i) => {
-        const x1 = Math.max(xa + 14, X(s.a)), x2 = Math.max(x1 + 2, X(s.z));
-        const l = sv("line", { x1, x2, y1: by, y2: by, class: "bbar" + (j.status === "running" && i === segs.length - 1 ? " live" : "") }); l.style.stroke = wcol(s.w); grp.appendChild(l);
-        if (i) { const t = sv("text", { x: x1 + 3, y: by + 15, class: "hoptag" }); t.textContent = "→ " + wname(s.w); grp.appendChild(t); }
-      });
-      const lab = sv("text", { x: xa + 18, y: by - 6, class: "blab" }); lab.textContent = j.name + (j.model ? " · " + j.model : "") + (j.effort ? " · " + j.effort : ""); grp.appendChild(lab);
-      if (!b.open) {
-        const back = sv("path", { d: `M${xb} ${by}C${xb + 10} ${by},${xb + 4} ${my},${xb + 14} ${my}`, class: "bcurve" }); back.style.stroke = wcol(j.worker); grp.appendChild(back);
-        const mk = sv("text", { x: xb + 4, y: by + 4, class: "omark " + stCls(j.status) }); mk.textContent = { verified: "✓", done: "●", failed: "✕", rejected: "✕", killed: "⏹" }[j.status] || "●"; grp.appendChild(mk);
+    if (secs.indexOf(sec) % 2) back.appendChild(sv("rect", { x: 0, y: sec.y - GAP / 2, width: total, height: sec.h + GAP, class: "zebra" }));
+    if (secs.indexOf(sec)) back.appendChild(sv("line", { x1: 0, x2: total, y1: sec.y - GAP / 2, y2: sec.y - GAP / 2, class: "secsep" }));
+    back.appendChild(sv("line", { x1: 0, x2: total, y1: ly + LEAD / 2, y2: ly + LEAD / 2, class: "rowsep" }));
+    sec.ws.forEach(w => { const n = sec.lanes[w]; for (let k = 1; k <= n; k++) { const yy = sec.rowsY[w] + k * ROW; back.appendChild(sv("line", { x1: 0, x2: total, y1: yy, y2: yy, class: k === n ? "rowsep" : "rowsep2" })); } });
+    // race: soft shared background behind sibling bars
+    const groups = {}; sec.segs.forEach(s => { if (s.j.group && s.first) (groups[s.j.group] = groups[s.j.group] || []).push(s); });
+    Object.values(groups).forEach(gs => { if (gs.length < 2) return;
+      const x0 = Math.min(...gs.map(s => s.x0)) - 4, x1 = Math.max(...gs.map(s => s.x1)) + 4, ys = gs.map(s => sec.rowsY[s.w] + s.lane * ROW);
+      const rc = sv("rect", { x: x0, y: Math.min(...ys) + 1, width: x1 - x0, height: Math.max(...ys) - Math.min(...ys) + ROW - 2, rx: 8, class: "raceb" }); tip(rc, T("raceTip")); back.appendChild(rc); });
+    sec.segs.forEach(s => {
+      if (!vis(s.x0, s.x1) || ++count > 400) return;
+      const j = s.j, yb = sec.rowsY[s.w] + s.lane * ROW + (ROW - BAR) / 2, wdt = s.x1 - s.x0, on = sel === j.id;
+      const gg = sv("g", { class: "bar" + (on ? " sel" : "") + (j.status === "running" && s.last ? " live" : "") });
+      gg.addEventListener("click", () => { S.step = null; openJob(j.id); });
+      const rc = sv("rect", { x: s.x0, y: yb, width: wdt, height: BAR, rx: 6, class: "brect" }); rc.style.fill = wcol(s.w); gg.appendChild(rc);
+      if (j.status === "running" && s.last) gg.appendChild(sv("rect", { x: s.x0, y: yb, width: wdt, height: BAR, rx: 6, class: "sheen" }));
+      const icon2 = s.last && FINAL.includes(j.status) ? ({ verified: "✓", done: "•", failed: "✕", rejected: "✕", killed: "■" }[j.status] || "•") : "";
+      const room = Math.floor((wdt - 14 - (icon2 ? 14 : 0)) / 7);
+      if (s.out) { const left = s.left; const t = sv("text", { x: left ? s.x0 - 6 : s.x1 + 6, y: yb + 15, class: "btext out", "text-anchor": left ? "end" : "start" }); t.textContent = cut(j.name, 28); gg.appendChild(t); }
+      else if (room >= 3) { const t = sv("text", { x: s.x0 + 8, y: yb + 15, class: "btext" }); t.textContent = cut(j.name, room); gg.appendChild(t); }
+      if (icon2 && wdt >= 22) { const t = sv("text", { x: s.x1 - 9, y: yb + 15, class: "bicon", "text-anchor": "middle" }); t.textContent = icon2; gg.appendChild(t); }
+      tip(gg, j.name + (j.model ? " · " + j.model : "") + (j.effort ? " · " + j.effort : "") + " — " + stLabel(j.status) + (s.n > 1 ? " · " + hopsOf(j).map(x => wname(x.worker)).join(" → ") : ""));
+      bars.appendChild(gg);
+      // delegation: a straight tick from the lead track to where the job began
+      if (s.first) { const tk = sv("line", { x1: s.x0 + 0.5, x2: s.x0 + 0.5, y1: ly + 4, y2: yb, class: "dtick" + (on ? " on" : "") }); tk.style.stroke = col; ticks.appendChild(tk); }
+      // a hop: small badge at the end and a straight connector to the next row
+      if (!s.last) {
+        const nx2 = s.x1; const bd = sv("text", { x: nx2 + 4, y: yb + BAR + (ROW - BAR) / 2 + 3, class: "qbadge" }); bd.textContent = s.oc && ocKey(s.oc) === "noquota" ? T("quota") : T("oc_" + ocKey(s.oc)); over.appendChild(bd);
+        segEnd[j.id + "|" + s.idx] = { x: nx2, y: yb + BAR / 2 };
       }
-      tip(grp, j.name + " — " + stLabel(j.status) + (hp.length > 1 ? " · " + hp.map(x => wname(x.worker)).join(" → ") : ""));
-      bars.appendChild(grp);
-      b.xy = { s: [xs2, by], e: [xb, by] };
+      if (!s.first) { const p = segEnd[j.id + "|" + (s.idx - 1)]; if (p) ticks.appendChild(sv("path", { d: `M${p.x} ${p.y}H${Math.max(p.x, s.x0) + 0.5}V${yb + BAR / 2}`, class: "hopc" + (on ? " on" : "") })); }
+      segEnd[j.id + "|end"] = { x: s.x1, y: yb + BAR / 2 }; if (s.first) segEnd[j.id + "|start"] = { x: s.x0, y: yb + BAR / 2 };
     });
-    r.jobs.forEach(b => (b.j.after || []).forEach(a => { const p = r.jobs.find(q => q.j.id === a); if (!p || !p.xy || !b.xy) return;
-      links.appendChild(sv("path", { d: `M${p.xy.e[0]} ${p.xy.e[1]}C${p.xy.e[0] + 20} ${p.xy.e[1]},${b.xy.s[0] - 20} ${b.xy.s[1]},${b.xy.s[0]} ${b.xy.s[1]}`, class: "wait" })); }));
   });
-  const nx = X(M.now); grid.appendChild(sv("line", { x1: nx, x2: nx, y1: 22, y2: H, class: "nowl" }));
-  const nl = sv("text", { x: nx + 4, y: 15, class: "tlab nowt" }); nl.textContent = T("tlNow"); grid.appendChild(nl);
-  const old = wrap.querySelector("svg"); if (old) old.replaceWith(svg); else wrap.appendChild(svg);
+  // waits-for: only for the selected job, as a straight elbow
+  if (sel) { const j = jobById(sel); (j && j.after || []).forEach(a => { const p = segEnd[a + "|end"], q = segEnd[sel + "|start"]; if (p && q) over.appendChild(sv("path", { d: `M${p.x} ${p.y}H${(p.x + q.x) / 2}V${q.y}H${q.x}`, class: "waitl" })); }); }
+  const body = wrap.querySelector(".tlbody"), axd = wrap.querySelector(".tlaxis");
+  const old = body.querySelector("svg"); if (old) old.replaceWith(svg); else body.appendChild(svg);
+  const oa = axd.querySelector("svg"); if (oa) oa.replaceWith(axis); else axd.appendChild(axis);
   if (follow && Date.now() > TLS.pause) { const end = Math.max(0, total - W); if (Math.abs(wrap.scrollLeft - end) > 2) wrap.scrollTo({ left: end, behavior: Math.abs(wrap.scrollLeft - end) > 600 ? "auto" : "smooth" }); }
-  names.textContent = ""; names.style.height = H + "px";
-  M.rows.forEach((r, i) => { const d = h("div", "tlname", null, [h("i", "sdot"), h("span", "", r.title)]); d.firstChild.style.background = wcol(r.lead); d.style.top = rowsY[i] - 10 + "px"; d.onclick = () => r.id && setSession(r.id); names.appendChild(d); });
-  if (!M.rows.length) names.appendChild(h("div", "empty", null, [h("b", "", T("emptyFlow")), h("span", "", T("emptyFlowHow"))]));
+  // left column: section headers, "Lead", and worker names aligned with their rows
+  const nsig = JSON.stringify([LANG, secs.map(s => [s.r.id, s.r.title, s.y, s.ws, s.rowsY, s.r.ses && [s.r.ses.doing, isBusy(s.r.ses), s.r.ses.running]]), H]);
+  if (names.dataset.sig !== nsig) {
+    names.dataset.sig = nsig; names.textContent = "";
+    const inner = h("div", "tlnin"); inner.style.height = H + 30 + "px";
+    secs.forEach(sec => {
+      const r = sec.r, ses = r.ses, hd = h("div", "tlhead" + (r.id && S.session === r.id ? " on" : "") + (ses && isHidden(ses) ? " dim" : ""));
+      hd.style.top = 30 + sec.y + "px"; hd.style.setProperty("--c", wcol(r.lead));
+      hd.append(h("div", "tlt", null, [h("i", "sdot" + (ses && isBusy(ses) ? " live" : "")), h("b", "", r.title)]), h("span", "tld", ses && ses.doing ? plain(ses.doing) : T("lead") + " · " + wname(r.lead)));
+      hd.onclick = () => r.id && setSession(S.session === r.id ? "" : r.id);
+      inner.appendChild(hd);
+      const ll = h("div", "tlrow lrow", T("lead")); ll.style.top = 30 + sec.leadY - 9 + "px"; inner.appendChild(ll);
+      sec.ws.forEach(w => { const wl = h("div", "tlrow", wname(w)); wl.style.top = 30 + sec.rowsY[w] + (ROW - 18) / 2 + "px"; wl.style.borderBottom = "0"; wl.style.color = wcol(w); inner.appendChild(wl); });
+    });
+    if (!secs.length) inner.appendChild(h("div", "empty", null, [h("b", "", T("emptyFlow")), h("span", "", T("emptyFlowHow"))]));
+    names.appendChild(inner);
+  }
+  names.scrollTop = wrap.scrollTop;
+  // mini-map
+  const ms = Math.max(M.dayStart, Math.min(firstAct, now - 3600000) - 1800000), me = now + 600000, mw = Math.max(200, mini.clientWidth - 32 - 380), mx = t => (t - ms) / (me - ms) * mw;
+  const msvg = sv("svg", { width: mw, height: 40, class: "mmap" });
+  rows.forEach((r, i) => { const yy = 8 + (i + 0.5) * (26 / Math.max(1, rows.length));
+    const l = sv("line", { x1: mx(Math.max(ms, r.first)), x2: mx(lastOf(r)), y1: yy, y2: yy, class: "mml" }); l.style.stroke = wcol(r.lead); msvg.appendChild(l);
+    r.jobs.forEach(b => { if (b.t1 < ms) return; const q = sv("line", { x1: mx(Math.max(ms, b.ts)), x2: Math.max(mx(Math.max(ms, b.ts)) + 2, mx(b.t1)), y1: yy, y2: yy, class: "mmb" }); q.style.stroke = wcol(b.j.worker); msvg.appendChild(q); }); });
+  const vt0 = t0 + wrap.scrollLeft / pps, vt1 = vt0 + W / pps;
+  msvg.appendChild(sv("rect", { x: mx(Math.max(ms, vt0)), y: 2, width: Math.max(6, mx(Math.min(me, vt1)) - mx(Math.max(ms, vt0))), height: 36, rx: 6, class: "mwin" }));
+  const om = mini.querySelector("svg"); if (om) om.replaceWith(msvg); else mini.appendChild(msvg);
+  TLS.map = f => X(ms + f * (me - ms));
 }
 function stepPanel(box) { // detail for one lead step on the timeline
   const r = tlModel().rows.find(x => x.id === S.step.row), s = r && r.steps[S.step.i];
@@ -905,58 +1035,6 @@ function stepPanel(box) { // detail for one lead step on the timeline
 }
 
 // ---------- live view ----------
-function renderLive() {
-  const root = $("v-live"), jobs = jobsOf();
-  const lc = leadChat();
-  const sig = JSON.stringify([LANG, lc && [lc.id, lc.doing, lc.task, lc.activity], S.session, S.project, S.reject, workersAll().map(w => [w.id, w.available, w.cooldown_until]), jobs.map(j => [j.id, j.status, j.worker, !!(S.logs[j.id] || {}).got])]);
-  if (S.sig.live === sig) { stickFeeds(); return; }
-  S.sig.live = sig; root.textContent = "";
-  if (lc && (lc.doing || (lc.activity || []).length)) {
-    const ln = (S.state.lead && S.state.lead.name) || "";
-    const lp = h("div", "panel leadp " + (isBusy(lc) ? "work" : "free"), null, [h("div", "aih", null, [avatar(ln, true), h("div", "", null, [h("b", "", T("leadOf", sessTitle(lc))), h("span", "stw", null, [h("i", "sd"), h("span", "", lc.doing ? plain(lc.doing) + " \u00b7 " + ago(lc.doing_t) : T("idle"))])])])]);
-    lp.style.setProperty("--c", wcol(ln));
-    lp.appendChild(story(lc, "live"));
-    root.appendChild(lp);
-    root.appendChild(h("div", "lbl wcap", T("workers")));
-  }
-  const grid = h("div", "grid");
-  workersAll().forEach(w => {
-    const mine = jobs.filter(j => j.worker === w.id), run = mine.filter(j => j.status === "running"), st = workerState(w, run.length);
-    const last = mine.filter(j => FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)))[0];
-    const p = h("div", "panel " + st.k, null, [h("div", "aih", null, [avatar(w.id, true), h("div", "", null, [h("b", "", w.label || w.id), h("span", "stw", null, [h("i", "sd"), h("span", "", st.t)])])])]);
-    p.style.setProperty("--c", wcol(w.id));
-    run.forEach(j => {
-      const bar = h("div", "bar", null, [h("i")]); bar.firstChild.style.width = Math.min(100, elapsed(j) / limitOf(j) * 100) + "%"; bar.dataset.start = j.started || ""; bar.dataset.lim = limitOf(j);
-      const head = btn("jhead", null, () => openJob(j.id));
-      head.append(h("b", "", j.name), h("span", "meta", null, [sizeTag(j), j.group ? Object.assign(h("span", "tag race", T("race")), { title: T("raceTip") }) : null, h("span", "", j.model || ""), timeLabel(j)]));
-      const L = S.logs[j.id] || {};
-      const body = L.got ? feed(j.id) : h("div", "feed quiet", null, [h("span", "pulse"), h("span", "", L.asked ? T("workingSilent") : T("starting"))]);
-      p.append(h("div", "job", null, [head, bar, body, actions(j)]));
-    });
-    if (!run.length) {
-      p.appendChild(h("div", "rest", st.k === "free" ? T("idleSub") : ""));
-      if (last) {
-        const c = h("div", "job last", null, [h("span", "lbl", T("lastJob")),
-          btn("jhead", null, () => openJob(last.id)), h("p", "sum", last.summary || T("noSummary")), actions(last)]);
-        c.children[1].append(h("b", "", last.name), h("span", "st " + stCls(last.status), stLabel(last.status)));
-        p.appendChild(c);
-      }
-    }
-    grid.appendChild(p);
-  });
-  root.appendChild(grid);
-  const q = jobs.filter(j => j.status === "queued");
-  if (q.length) root.appendChild(h("div", "next", null, [h("span", "lbl", T("upNext"))].concat(q.map(token))));
-  // what happened
-  const names = {}; jobsAll().forEach(j => { names[j.id] = j; });
-  const evs = ((S.state.events) || []).filter(e => !names[e.job] || ((!S.project || names[e.job].project === S.project) && (!S.session || names[e.job].session === S.session)))
-    .slice().sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 8);
-  const el = h("div", "events", null, [h("div", "lbl", T("events"))]);
-  evs.forEach(e => el.appendChild(h("div", "ev " + (e.kind || ""), null, [h("time", "", hhmm(e.t)), h("span", "", null, [names[e.job] ? h("b", "", names[e.job].name) : null, h("span", "", e.text || "")])])));
-  if (!evs.length) el.appendChild(h("div", "rest", T("noEvents")));
-  root.appendChild(el);
-  stickFeeds();
-}
 function stickFeeds() { Object.keys(S.feeds).forEach(id => { const f = S.feeds[id]; if (f.isConnected && f.dataset.stick !== "0") f.scrollTop = f.scrollHeight; }); }
 function tick() { // live timers without a full render
   const upd = (e, fn) => { const st = Date.parse(e.dataset.start); if (isFinite(st)) fn((nowMs() - st) / 1000, +e.dataset.lim); };
@@ -971,6 +1049,9 @@ function renderHistory() {
   const sig = JSON.stringify([LANG, S.session, S.project, f, jobsOf().map(j => [j.id, j.status, j.worker, (j.hops || []).length])]);
   if (S.sig.history === sig) return;
   S.sig.history = sig; root.textContent = "";
+  { const js = jobsOf(), td = js.filter(j => isToday(j.created || j.started)), fin = js.filter(j => FINAL.includes(j.status)), good = fin.filter(j => j.status === "verified" || j.status === "done").length;
+    const tk = js.reduce((a, j) => a + ((j.tokens || {}).total || 0), 0), cell = (n, l) => h("div", "hs", null, [h("b", "", n), h("span", "", l)]);
+    root.appendChild(h("div", "hstrip", null, [cell(String(td.length), T("runsToday")), cell(fin.length ? Math.round(good / fin.length * 100) + "%" : "\u2013", T("success")), cell(fmtN(tk), T("offloaded"))])); }
   const seg = h("div", "seg");
   [["all", "fAll"], ["running", "fRunning"], ["waiting", "fWaiting"], ["done", "fDone"], ["problems", "fProblems"]].forEach(([k, l]) => seg.appendChild(btn(f.st === k ? "on" : "", T(l), () => { f.st = k; render(); })));
   const ai = h("select"); [["", T("allAIs")]].concat(workersAll().map(w => [w.id, w.label || w.id])).forEach(([v, l]) => { const o = h("option", "", l); o.value = v; ai.appendChild(o); }); ai.value = f.ai;
@@ -1036,7 +1117,7 @@ function renderDrawer() {
   const box = $("drawer");
   if (S.step && S.tab === "timeline" && !S.selected && stepPanel(box)) return;
   const j = jobById(S.selected);
-  if (!j || S.tab === "stats" || S.tab === "settings") { box.className = ""; box.textContent = ""; box.dataset.sig = ""; return; }
+  if (!j || S.tab === "settings") { box.className = ""; box.textContent = ""; box.dataset.sig = ""; return; }
   const D = S.dlog[j.id] || {}, sig = JSON.stringify([LANG, j, S.reject[j.id], D.at, j.status === "running" && S.feeds[j.id] ? S.feeds[j.id].childNodes.length : 0]);
   if (box.dataset.sig === sig && box.className === "open") return;
   const sc = box.scrollTop;
@@ -1063,26 +1144,6 @@ function renderDrawer() {
   [[T("cSize"), tierTxt(j)], [T("model2"), j.model], [T("tokens"), t.total ? fmtN(t.total) : ""], [T("project"), j.project], [T("id"), j.id]].forEach(([a, b]) => { if (b) kv.append(h("dt", "", a), h("dd", "", b)); });
   sec(T("details"), kv);
   box.scrollTop = sc;
-}
-
-// ---------- stats view ----------
-function renderStats() {
-  const root = $("v-stats"), t = S.state.totals || {}, st = S.stats || { rows: [], suggestions: [] };
-  const sig = JSON.stringify([LANG, t, st]); if (S.sig.stats === sig) return; S.sig.stats = sig;
-  root.textContent = "";
-  const tile = (n, l, sub) => h("div", "card tile", null, [h("div", "n", n), h("div", "tl", l), sub ? h("div", "ts", sub) : null]);
-  const pct = v => v == null ? "–" : Math.round(v * (v <= 1 ? 100 : 1)) + "%";
-  root.appendChild(h("div", "tiles", null, [tile(fmtN(t.offloaded_tokens), T("offloaded"), T("offloadedSub")), tile(pct(t.success_rate), T("success")), tile(t.runs_today == null ? "–" : String(t.runs_today), T("runsToday"))]));
-  const tb = h("table", "hist"), hr = h("tr");
-  ["worker", "model", "runs", "ok", "rate", "avgTime", "avgTok"].forEach(k => hr.appendChild(h("th", "", T(k))));
-  tb.appendChild(h("thead", "", null, [hr]));
-  const body = h("tbody");
-  (st.rows || []).forEach(r => { const w = h("td", "", null, [avatar(r.worker), h("b", "", " " + wname(r.worker))]);
-    body.appendChild(h("tr", "", null, [w, h("td", "", r.model), h("td", "", String(r.runs)), h("td", "", String(r.ok)), h("td", "", pct(r.rate)), h("td", "", fmtT(r.avg_seconds)), h("td", "", fmtN(r.avg_tokens))])); });
-  if (!(st.rows || []).length) { const td = h("td", "", T("noStats")); td.colSpan = 7; body.appendChild(h("tr", "", null, [td])); }
-  tb.appendChild(body); root.appendChild(h("div", "card tblwrap", null, [tb]));
-  const ul = h("ul", "tips"); (st.suggestions || []).forEach(x => ul.appendChild(h("li", "", x)));
-  root.appendChild(h("div", "card pad", null, [h("div", "lbl", T("suggestions")), (st.suggestions || []).length ? ul : h("span", "", T("noSugg"))]));
 }
 
 // ---------- settings view ----------
@@ -1135,15 +1196,25 @@ function renderSettings() {
 }
 
 // ---------- main render ----------
+// one filter for every view: hidden chats drop out of sessions, jobs, events and counts (eye on = keep them)
+function applyHidden(d) {
+  if (!d || !Array.isArray(d.sessions)) return d;
+  const hid = new Set(d.sessions.filter(x => isHidden(x)).map(x => x.id));
+  if (S.showHidden || !hid.size) return d;
+  const jobs = (d.jobs || []).filter(j => !hid.has(j.session)), keep = new Set(jobs.map(j => j.id));
+  const gone = (d.jobs || []).length - jobs.length;
+  return Object.assign({}, d, { sessions: d.sessions.filter(x => !hid.has(x.id)), jobs,
+    events: (d.events || []).filter(e => !hid.has(e.session) && (!e.job || keep.has(e.job) || !(d.jobs || []).some(j => j.id === e.job))),
+    totals: Object.assign({}, d.totals, { jobs: d.totals && d.totals.jobs != null ? d.totals.jobs - gone : jobs.length }) });
+}
 function render() {
+  if (S.raw) S.state = applyHidden(S.raw);
   if (!S.state) return;
   renderChrome(); renderSide();
   if (editing()) return; // never rebuild under a focused input
-  if (S.tab === "live") renderLive();
-  else if (S.tab === "flow") renderFlow();
+  if (S.tab === "flow") renderFlow();
   else if (S.tab === "timeline") renderTimeline();
   else if (S.tab === "history") renderHistory();
-  else if (S.tab === "stats") renderStats();
   else renderSettings();
   renderDrawer();
   document.querySelectorAll(".view.on .trackwrap").forEach(w => w._follow && w._follow());
@@ -1158,7 +1229,7 @@ function render() {
   tab = OLD_TAB[tab] || tab;
   S.tab = TABS.includes(tab) ? tab : "flow";
   document.documentElement.lang = LANG;
-  try { S.session = localStorage.getItem("tb_session") || ""; S.side = localStorage.getItem("tb_side") !== "0"; } catch (e) {}
+  try { S.showHidden = localStorage.getItem("tb_showhid") === "1"; S.session = localStorage.getItem("tb_session") || ""; S.side = localStorage.getItem("tb_side") !== "0"; } catch (e) {}
   if (q.get("session") != null) S.session = q.get("session");
   if (q.get("side") != null) { S.side = q.get("side") !== "0"; S.sideOpen = q.get("side") === "1"; }
   try { S.notif = "Notification" in window && Notification.permission === "granted"; } catch (e) { S.notif = false; }
@@ -1174,7 +1245,6 @@ function render() {
   addEventListener("keydown", e => { if (e.key === "Escape" && S.selected) { S.selected = null; S.sig = {}; render(); } });
   let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { renderChrome(); if (S.tab === "flow") renderFlow(); if (S.tab === "timeline") renderTimeline(); }, 120); });
   if (q.get("job")) { S.selected = q.get("job"); setTimeout(() => loadSteps(S.selected), 300); }
-  poll();
-  setInterval(poll, 1500);
+  pollLoop();
   setInterval(tick, 1000);
 })();

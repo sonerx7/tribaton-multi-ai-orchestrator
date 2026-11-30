@@ -1,2 +1,4 @@
 #!/bin/sh
-exec python3 "$(dirname "$(readlink -f "$0")")/../tribaton.py" "$@"
+# resolve a symlink (~/.local/bin/tribaton) without readlink -f, which macOS lacks before 12.3
+here=$(python3 -c 'import os,sys;print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$0")
+exec python3 "$here/../tribaton.py" "$@"

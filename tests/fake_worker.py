@@ -2,6 +2,7 @@
 
     python fake_worker.py <mode> [cli args ignored]
     quota      prints a 429 error and exits 1 (like a worker with no quota)
+    busy_fail  answers (mentioning "rate limit"), then fails its task with exit 1
     claude_ok  prints Claude-style stream-json lines and a result
     agy_ok     prints an Antigravity-style JSON result
     echo       prints the prompt from stdin and its own argv as a Claude result
@@ -21,6 +22,12 @@ if mode == "claude_ok":
     print(json.dumps({"type": "result", "result": "fake report: done", "is_error": False, "num_turns": 1,
                       "usage": {"input_tokens": 100, "output_tokens": 20}}))
     sys.exit(0)
+if mode == "busy_fail":  # a healthy worker whose work mentions "rate limit" and whose task failed
+    sys.stdin.read()
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text",
+                                                                     "text": "added retries for rate limit errors"}]}}))
+    print("Error: 2 tests failed")
+    sys.exit(1)
 if mode == "echo":  # report the prompt and the argv it got, as a Claude result
     prompt = sys.stdin.read()
     report = prompt + " ARGV " + " ".join(sys.argv[2:])

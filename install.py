@@ -38,6 +38,8 @@ def render(src: Path) -> str:
 def upsert_block(path: Path, block: str | None, dry: bool) -> str:
     """Insert, replace or (block=None) remove the marked tribaton block; the rest of the file is left alone."""
     old = path.read_text(encoding="utf-8") if path.exists() else ""
+    if old.count(BEGIN) != old.count(END) or old.count(BEGIN) > 1:
+        return f"skipped: {old.count(BEGIN)} begin and {old.count(END)} end tribaton markers; fix the file by hand"
     pat = re.compile(re.escape(BEGIN) + r".*?" + re.escape(END) + r"\n?", re.S)
     if block is None:
         new = pat.sub("", old)
@@ -48,9 +50,16 @@ def upsert_block(path: Path, block: str | None, dry: bool) -> str:
     if new == old:
         return "unchanged"
     if not dry:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(new, encoding="utf-8")
+        write_atomic(path, new)
     return "removed" if block is None else "written"
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write a whole file or nothing: a crash halfway never leaves a cut-off file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tribaton-tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 CLI_NAMES = {"claude": ["claude"], "codex": ["codex"], "gemini": ["gemini", "agy"]}
@@ -79,8 +88,7 @@ def adapter(name: str, remove: bool, dry: bool) -> str:
     if dst.exists() and dst.read_text(encoding="utf-8") == text:
         return "unchanged"
     if not dry:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(text, encoding="utf-8")
+        write_atomic(dst, text)
     return "written"
 
 
@@ -131,6 +139,24 @@ CONFLICTS = [
 ]
 
 
+def user_routing() -> Path:
+    return Path(os.environ.get("TRIBATON_HOME") or H / ".tribaton") / "routing.json"
+
+
+def read_user_routing() -> dict:
+    """The user's overrides ({} when there are none). An unreadable file stops the install before any change."""
+    f = user_routing()
+    if not f.exists():
+        return {}
+    try:
+        cfg = json.loads(f.read_text(encoding="utf-8"))
+    except ValueError:
+        raise SystemExit(f"{f} is not valid JSON; fix or delete it, then run the install again")
+    if not isinstance(cfg, dict):
+        raise SystemExit(f"{f} must hold a JSON object; fix or delete it, then run the install again")
+    return cfg
+
+
 def check_global_rules(allow: set, dry: bool) -> list:
     """Find rules in the user's global AI instructions that clash with tribaton; disable a limited AI unless allowed.
     Reads only rule files (never .env), changes nothing outside ~/.tribaton."""
@@ -147,9 +173,10 @@ def check_global_rules(allow: set, dry: bool) -> list:
                     if ai and ai not in allow:
                         # the reason the window shows, in plain words
                         disable[ai] = f"off by your rule in {f.name} (line {no}): {line.strip().lstrip('-* ')[:70]}"
-    user_cfg = Path(os.environ.get("TRIBATON_HOME") or H / ".tribaton") / "routing.json"
+    user_cfg = user_routing()
     if (disable or allow) and not dry:
-        cfg = json.loads((user_cfg if user_cfg.exists() else ROOT / "config/routing.json").read_text(encoding="utf-8"))
+        # the user file holds only overrides; tribaton lays it over the repo default, so new tiers still arrive
+        cfg = read_user_routing()
         why = cfg.setdefault("disabled_why", {})
         for ai, reason in disable.items():
             cfg.setdefault("enabled", {})[ai] = False
@@ -159,8 +186,7 @@ def check_global_rules(allow: set, dry: bool) -> list:
                 cfg.setdefault("enabled", {})[ai] = True
                 why.pop(ai)
                 found.append(f"{ai} turned back on (--allow)")
-        user_cfg.parent.mkdir(parents=True, exist_ok=True)
-        user_cfg.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_atomic(user_cfg, json.dumps(cfg, indent=2, ensure_ascii=False))
         if disable:
             found.append(f"disabled {sorted(disable)} in {user_cfg}")
     return found
@@ -183,10 +209,19 @@ def claude_hooks(remove: bool, dry: bool) -> str:
     cmd = f'"{sys.executable}" "{(ROOT / "tribaton.py").as_posix()}" hook'
     hooks = data.setdefault("hooks", {})
     before = json.dumps(hooks, sort_keys=True)
+    def ours(h) -> bool:
+        c = h.get("command", "") if isinstance(h, dict) else ""
+        return "tribaton.py" in c and c.endswith(" hook")
+
     for event, matcher in HOOK_EVENTS.items():
-        groups = [g for g in hooks.get(event, []) if not any("tribaton.py" in h.get("command", "") and
-                                                             h.get("command", "").endswith(" hook")
-                                                             for h in g.get("hooks", []))]
+        groups = []
+        for g in hooks.get(event, []):  # drop only tribaton's own entries; the user's entries in a group stay
+            entries = g.get("hooks", []) if isinstance(g, dict) else []
+            kept = [h for h in entries if not ours(h)]
+            if len(kept) == len(entries):
+                groups.append(g)
+            elif kept:
+                groups.append({**g, "hooks": kept})
         if not remove:
             entry = {"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}
             if matcher:
@@ -204,9 +239,28 @@ def claude_hooks(remove: bool, dry: bool) -> str:
         if path.exists():
             (path.parent / "settings.json.tribaton-backup").write_text(path.read_text(encoding="utf-8"),
                                                                        encoding="utf-8")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     return "removed" if remove else "added (backup: settings.json.tribaton-backup)"
+
+
+def preflight(names: list, remove: bool) -> list:
+    """Read every file the install will touch; return the ones that cannot be read (with why)."""
+    files = [TARGETS[n][1] for n in names] + [H / ".claude" / "settings.json"]
+    if not remove:
+        files += [TARGETS[n][0] for n in names] + [user_routing()]
+    problems = []
+    for f in files + ([] if remove else GLOBAL_RULES):
+        if f.exists():
+            try:  # rule files are read with errors replaced later, so only an OS error counts for them
+                f.read_text(encoding="utf-8") if f in files else f.read_bytes()
+            except (OSError, UnicodeDecodeError) as exc:
+                problems.append(f"{f}: {exc}")
+    if not remove:
+        try:
+            read_user_routing()
+        except SystemExit as exc:
+            problems.append(str(exc))
+    return problems
 
 
 def main() -> int:
@@ -223,6 +277,12 @@ def main() -> int:
     if sys.version_info < (3, 9):
         raise SystemExit("tribaton needs Python 3.9 or newer")
     print("tribaton", "uninstall" if a.uninstall else "install", "(dry run)" if a.dry_run else "")
+    problems = preflight(names, a.uninstall)
+    if problems:  # read everything first: a file that cannot be read stops the install before any change
+        for p in problems:
+            print("  cannot read " + p)
+        print("nothing was changed")
+        return 1
     if not a.uninstall:
         hits = check_global_rules({x.strip() for x in a.allow.split(",") if x.strip()}, a.dry_run)
         print("Global rule check:", "no conflicts" if not hits else "")
