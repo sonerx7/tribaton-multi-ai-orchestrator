@@ -31,7 +31,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -130,12 +130,14 @@ def subagent_text(w: dict) -> str:
     if w["subagents"] == "off":
         return "Subagents: do this job yourself, in one session. Do not start subagents or parallel agents."
     n = w["max_subagents"]
+    cheap = (f" Give subagents the cheapest model that can do their part (here: {w['subagent_model']})."
+             if w.get("subagent_model") else " Give subagents the cheapest model that can do their part.")
     if w["subagents"] == "on":
         return (f"Subagents: speed matters. Split the job into independent parts and run them in parallel with "
                 f"your own subagent or parallel-task feature, at most {n} at a time. Never let two of them edit the "
-                f"same file. Check their results before your final report.")
+                f"same file. Check their results before your final report." + cheap)
     return (f"Subagents: you may use your own subagents for independent parts if that is clearly faster, at most "
-            f"{n} at a time; for a small job, work alone. Never let two of them edit the same file.")
+            f"{n} at a time; for a small job, work alone. Never let two of them edit the same file." + cheap)
 
 
 def current_session() -> dict:
@@ -203,8 +205,24 @@ def event(kind: str, text: str, job: str = "") -> None:
         fh.write(json.dumps({"t": now(), "job": job, "kind": kind, "text": text}, ensure_ascii=False) + "\n")
 
 
+# Where the CLIs install themselves, for shells whose PATH is cut short (seen on Windows with a very long user PATH).
+KNOWN_DIRS = [Path.home() / ".local" / "bin", Path.home() / ".npm-global" / "bin", Path("/opt/homebrew/bin"),
+              Path("/usr/local/bin")]
+if IS_WIN:
+    _local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    KNOWN_DIRS += [_local / "agy" / "bin", _local / "Programs" / "OpenAI" / "Codex" / "bin",
+                   Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "npm"]
+
+
 def which(name: str) -> str | None:
-    return shutil.which(name)
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in KNOWN_DIRS:  # not on PATH: try the usual install folders
+        found = shutil.which(name, path=str(d))
+        if found:
+            return found
+    return None
 
 
 def binx(name: str) -> list[str]:
@@ -318,6 +336,30 @@ def resolve_model(cand: dict, w: dict) -> str | None:
     return cand.get("model") or ""
 
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+TIER_UP = {"light": "medium", "medium": "heavy", "heavy": "heavy"}
+
+
+def with_effort(c: dict, effort: str) -> dict:
+    """Apply a job's --effort to one candidate, in the terms its CLI accepts."""
+    if not effort:
+        return c
+    c = dict(c)
+    if c["worker"] == "claude":
+        c["effort"] = effort  # claude --effort takes all five levels
+    elif c["worker"] == "codex":
+        c["effort"] = {"xhigh": "high", "max": "high"}.get(effort, effort)  # codex: low / medium / high
+    elif c.get("via") == "agy":  # Antigravity encodes the level in the model name: prefer <family>-<level>
+        level = {"max": "xhigh"}.get(effort, effort)
+        fams = []
+        for pat in (c.get("model") or "").split("|"):
+            fam = re.sub(r"-(low|medium|high|xhigh)\$?$", "", pat.rstrip("$"))
+            if fam and fam not in fams:
+                fams.append(fam)
+        c["model"] = "|".join([f"{f}-{level}$" for f in fams] + [c.get("model") or ""])
+    return c
+
+
 def candidates(tier: str, kind: str = "", only: str = "") -> list[dict]:
     cfg = config()
     tiers = cfg.get("tiers", {})
@@ -337,10 +379,10 @@ def candidates(tier: str, kind: str = "", only: str = "") -> list[dict]:
     return cands
 
 
-def pick(tier: str, kind: str = "", only: str = "", skip: set | None = None) -> list[dict]:
+def pick(tier: str, kind: str = "", only: str = "", skip: set | None = None, effort: str = "") -> list[dict]:
     """All runnable candidates, best first, each with a concrete model."""
     ws, out = workers(), []
-    for c in candidates(tier, kind, only):
+    for c in (with_effort(c, effort) for c in candidates(tier, kind, only)):
         w = ws.get(c["worker"], {})
         if not w.get("available") or cooling(w) or (skip and c["worker"] in skip):
             continue
@@ -371,6 +413,8 @@ def build_cmd(c: dict, out_txt: Path, prompt: str, wd: Path) -> tuple[list[str],
             argv += ["--safe-mode", "--tools", tools]
         if c.get("model"):
             argv += ["--model", c["model"]]
+        if c.get("effort"):
+            argv += ["--effort", c["effort"]]
         return argv, prompt
     if w == "codex":
         argv = [*binx("codex"), "exec", "-s", "workspace-write", "--skip-git-repo-check", "-o", str(out_txt)]
@@ -498,6 +542,8 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
     env = dict(os.environ)
     env.pop("CLAUDECODE", None)  # let a nested `claude -p` start inside a Claude Code session
     env["TRIBATON_WORKER"] = job["id"]  # a worker that reads a lead adapter must not start jobs of its own
+    if c["worker"] == "claude" and c.get("subagent_model"):
+        env["CLAUDE_CODE_SUBAGENT_MODEL"] = c["subagent_model"]  # subagents run on a cheaper model than the worker
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WIN else {"start_new_session": True}
     t0 = time.time()
     try:
@@ -586,7 +632,8 @@ def run_job(a) -> int:
     if not brief:
         raise SystemExit("give --brief FILE or --text '...'")
     wd = Path(a.workdir or os.getcwd()).resolve()
-    minutes = max(1, min(int(a.minutes or cfg.get("default_minutes", 20)), int(cfg.get("max_minutes", 60))))
+    tier_min = (cfg.get("tier_minutes") or {}).get(a.tier)
+    minutes = max(1, min(int(a.minutes or tier_min or cfg.get("default_minutes", 20)), int(cfg.get("max_minutes", 60))))
     jid = a.id = a.id or new_id()
     job = {"id": jid, "name": a.name, "project": a.project or wd.name, "tier": a.tier, "kind": a.kind or "",
            "worker": "", "model": "", "status": "queued", "after": [x for x in (a.after or "").split(",") if x], "group": a.group or "",
@@ -627,7 +674,7 @@ def run_job(a) -> int:
             status = "killed"
             job["summary"] = "stopped by the user before it started"
             break
-        cands = pick(a.tier, a.kind or "", a.worker or "", tried)
+        cands = pick(a.tier, a.kind or "", a.worker or "", tried, a.effort or "")
         st = settings()["workers"]
         free = [c for c in cands if running_on(c["worker"], jid) < st[c["worker"]]["max_parallel"]]
         if cands and not free:  # every fitting worker is at its parallel limit: wait for a slot
@@ -640,12 +687,14 @@ def run_job(a) -> int:
             event("end", "no worker available", jid)
             break
         c = dict(cands[0], **{k: st[cands[0]["worker"]][k] for k in ("subagents", "max_subagents")})
+        c.setdefault("subagent_model", "")
         tried.add(c["worker"])
-        job.update(subagents=c["subagents"], max_subagents=c["max_subagents"])
+        job.update(subagents=c["subagents"], max_subagents=c["max_subagents"], effort=c.get("effort", ""),
+                   subagent_model=c.get("subagent_model", ""))
         job.update(worker=c["worker"], model=c.get("model") or "default", status="running", started=now())
         job["tries"].append(f"{c['worker']}:{job['model']}")
         save_job(job)
-        event("start", f"-> {LABELS[c['worker']]} {job['model']} ({minutes} min)", jid)
+        event("start", f"{'effort ' + c['effort'] + ' ' if c.get('effort') else ''}-> {LABELS[c['worker']]} {job['model']} ({minutes} min)", jid)
         t0 = time.time()
         status, raw = attempt(job, c, prompt.replace("{{SUBAGENTS}}", subagent_text(c)), wd, minutes)
         job["seconds"] = int(time.time() - t0)
@@ -713,9 +762,11 @@ def stop_job(job: dict) -> None:
     event("note", "stop requested", job["id"])
 
 
-def retry_job(job: dict, worker: str = "") -> str:
+def retry_job(job: dict, worker: str = "", up: bool = False) -> str:
     brief = JOBS / job["id"] / "brief.md"
-    jid = spawn_run(job["name"] + "-retry", job.get("tier") or "medium", brief, job.get("workdir") or os.getcwd(),
+    tier = job.get("tier") or "medium"
+    tier = TIER_UP[tier] if up else tier
+    jid = spawn_run(job["name"] + "-retry", tier, brief, job.get("workdir") or os.getcwd(),
                     job.get("project") or "", worker, job.get("kind", ""), job.get("minutes", 0), job.get("group", ""),
                     job["id"], job.get("session", ""))
     event("note", f"retry of {job['id']}" + (f" on {LABELS.get(worker, worker)}" if worker else ""), jid)
@@ -894,13 +945,14 @@ def cmd_show(a) -> int:
 
 
 def cmd_pick(a) -> int:
-    cands = pick(a.tier, a.kind or "", a.worker or "")
+    cands = pick(a.tier, a.kind or "", a.worker or "", effort=a.effort or "")
     if not cands:
         print("no worker available")
         return 1
     for i, c in enumerate(cands):
         print(("-> " if i == 0 else "   ") + f"{c['worker']:6} {c.get('via', ''):4} {c.get('model') or 'default'}"
-              + (f" ({c['effort']})" if c.get("effort") else ""))
+              + (f" effort {c['effort']}" if c.get("effort") else "")
+              + (f", subagents on {c['subagent_model']}" if c.get("subagent_model") else ""))
     return 0
 
 
@@ -1025,7 +1077,7 @@ class Handler(BaseHTTPRequestHandler):
             worker = body.get("worker") or ""
             if worker and worker not in WORKER_IDS:
                 return self.reply({"error": "unknown worker"}, 400)
-            return self.reply({"ok": True, "id": retry_job(job, worker)})
+            return self.reply({"ok": True, "id": retry_job(job, worker, bool(body.get("up")))})
         ok = bool(body.get("ok"))
         note = str(body.get("note") or ("accepted in the window" if ok else "rejected in the window"))[:500]
         set_verdict(job, ok, note)
@@ -1062,6 +1114,28 @@ def app_browser() -> str | None:
     return None
 
 
+def cmd_on(a) -> int:
+    """Start Tribaton: check the AIs, start the window server, open the window, print where it is."""
+    ws = probe()
+    a.stop, a.browser = False, a.browser
+    cmd_ui(a)
+    st = settings()
+    print(f"Tribaton is ON  ->  http://127.0.0.1:{a.port}/")
+    for wid, w in ws.items():
+        print(f"  {LABELS[wid]:7} {'ready' if w['available'] else 'off  '} {'' if w['available'] else why_failed(w['reason'])[:90]}")
+    print(f"  speed: {st['speed']}   stop with: tribaton off")
+    return 0
+
+
+def cmd_off(a) -> int:
+    """Stop the window server. Running jobs finish on their own; `tribaton stop <id>` stops one."""
+    running = [j for j in all_jobs() if j.get("status") == "running"]
+    a.stop = True
+    cmd_ui(a)
+    print("Tribaton is OFF" + (f" ({len(running)} job(s) still running; they finish on their own)" if running else ""))
+    return 0
+
+
 def cmd_ui(a) -> int:
     if a.stop:
         if not port_open(a.port):
@@ -1084,6 +1158,9 @@ def cmd_ui(a) -> int:
                 break
             time.sleep(0.2)
     url = f"http://127.0.0.1:{a.port}/"
+    if getattr(a, "no_window", False):
+        print(url)
+        return 0
     br = None if a.browser else app_browser()
     if br:
         subprocess.Popen([br, f"--app={url}", f"--window-size={a.size.replace('x', ',')}",
@@ -1108,7 +1185,8 @@ def main(argv=None) -> int:
     g = r.add_mutually_exclusive_group()
     g.add_argument("--brief", help="brief file (Goal/Read/Edit/Do not/Done when/Report)")
     g.add_argument("--text", help="inline brief")
-    r.add_argument("--minutes", type=int)
+    r.add_argument("--effort", choices=EFFORTS, help="override the tier's thinking level for this job")
+    r.add_argument("--minutes", type=int, help="time limit (default: the tier's, see tier_minutes)")
     r.add_argument("--workdir")
     r.add_argument("--project")
     r.add_argument("--after", help="comma-separated job ids to wait for")
@@ -1131,7 +1209,8 @@ def main(argv=None) -> int:
     rt = sub.add_parser("retry", help="run a finished job's brief again, on the same or another worker")
     rt.add_argument("id")
     rt.add_argument("--worker", choices=WORKER_IDS)
-    rt.set_defaults(fn=lambda a: (print(retry_job(load_job(a.id), a.worker or "")), 0)[1])
+    rt.add_argument("--up", action="store_true", help="one tier heavier (light -> medium -> heavy)")
+    rt.set_defaults(fn=lambda a: (print(retry_job(load_job(a.id), a.worker or "", a.up)), 0)[1])
     stp = sub.add_parser("stop", help="stop a running job")
     stp.add_argument("id")
     stp.set_defaults(fn=lambda a: (stop_job(load_job(a.id)), print("stop requested"), 0)[2])
@@ -1156,6 +1235,7 @@ def main(argv=None) -> int:
     p.add_argument("--tier", required=True, choices=["light", "medium", "heavy"])
     p.add_argument("--kind")
     p.add_argument("--worker", choices=WORKER_IDS)
+    p.add_argument("--effort", choices=EFFORTS)
     p.set_defaults(fn=cmd_pick)
     sub.add_parser("doctor", help="probe the three CLIs").set_defaults(fn=cmd_doctor)
     ses = sub.add_parser("session", help="show this chat's session, or name it: tribaton session <title>")
@@ -1173,13 +1253,16 @@ def main(argv=None) -> int:
     n.add_argument("text")
     n.add_argument("--job")
     n.set_defaults(fn=cmd_note)
-    for name, fn in (("serve", cmd_serve), ("ui", cmd_ui)):
-        u = sub.add_parser(name, help="dashboard server" if name == "serve" else "open the small live window")
+    helps = {"serve": "dashboard server", "ui": "open the small live window", "on": "start everything, print the address",
+             "off": "stop the window server"}
+    for name, fn in (("serve", cmd_serve), ("ui", cmd_ui), ("on", cmd_on), ("off", cmd_off)):
+        u = sub.add_parser(name, help=helps[name])
         u.add_argument("--port", type=int, default=PORT)
-        if name == "ui":
+        if name in ("ui", "on", "off"):
             u.add_argument("--size", default="460x760")
             u.add_argument("--browser", action="store_true", help="normal browser tab instead of an app window")
             u.add_argument("--stop", action="store_true", help="stop the background window server")
+            u.add_argument("--no-window", action="store_true", help="start the server only")
         u.set_defaults(fn=fn)
     a = ap.parse_args(argv)
     HOME.mkdir(parents=True, exist_ok=True)

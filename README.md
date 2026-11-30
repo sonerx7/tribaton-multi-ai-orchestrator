@@ -180,7 +180,14 @@ After that, tell any of your AIs "split this work with Tribaton"; the adapter ma
 
 ## 5. Usage
 
-The lead runs these itself; you can too.
+Start and stop it with one word (in Claude Code: `/tribaton on`, `/tribaton off`):
+
+```bash
+tribaton on        # checks the AIs, starts the window, prints http://127.0.0.1:7337/
+tribaton off       # stops the window server; running jobs finish on their own
+```
+
+The lead runs the rest itself; you can too.
 
 ```bash
 tribaton doctor                                   # which AIs are up, which models they list
@@ -191,6 +198,8 @@ tribaton status                                   # workers and recent jobs
 tribaton show <id>                                # one job and its report
 tribaton stop <id>                                # stop a running job
 tribaton retry <id> --worker claude               # run a brief again, on the same or another AI
+tribaton retry <id> --up                          # run it again one tier heavier
+tribaton run fix-bug --tier medium --effort high --brief b.md   # more thinking for one job
 tribaton verify <id> --cmd "python -m pytest"     # exit 0 = verified
 tribaton verify <id> --reject "tests fail"        # or by hand
 tribaton stats                                    # success rate, time, tokens per model + suggestions
@@ -262,6 +271,17 @@ With sample data: open `ui/index.html?demo=1` in a browser.
 | `light` | lookups, lists, format changes, simple checks | Gemini Flash > Gemini CLI > Claude Haiku |
 | `medium` | routine code, docs, audits, research | Gemini Hydrogen > Codex (medium) > Claude Sonnet |
 | `heavy` | multi-step work that needs planning, critique | Codex (high) > Gemini Neon/Hydrogen > Claude Opus |
+
+Each tier also sets the effort and the subagents' model, so light work never runs on expensive settings:
+
+| Tier | Claude | Codex | Gemini | Subagents (Claude) | Time limit |
+| --- | --- | --- | --- | --- | --- |
+| `light` | Haiku, effort low | - | Flash medium | Haiku | 10 min |
+| `medium` | Sonnet, effort medium | Sol, effort medium | Hydrogen high | Haiku | 20 min |
+| `heavy` | Opus, effort high | Sol, effort high | Neon / Hydrogen xhigh | Sonnet | 30 min |
+
+`--effort low|medium|high|xhigh|max` overrides the level for one job. Codex and Gemini cannot be told which model
+their own subagents use; the brief asks them to use their cheapest one.
 
 | `--kind` | Moved to the front |
 | --- | --- |

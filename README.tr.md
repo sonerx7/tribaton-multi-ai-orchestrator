@@ -61,6 +61,8 @@ Diğer seçenekler: `--only claude,codex`, `--dry-run`, `--allow codex,gemini`.
 
 | Ne yapmak istiyorsunuz? | Nasıl? |
 | --- | --- |
+| Hepsini başlatmak | `tribaton on` (Claude Code'da `/tribaton on`): AI'ları kontrol eder, pencereyi açar, adresi yazar |
+| Hepsini kapatmak | `tribaton off` (Claude Code'da `/tribaton off`): pencere sunucusunu kapatır, çalışan işler kendi biter |
 | Pencereyi açmak | `tribaton ui` |
 | Hangi adresi kullanır? | `127.0.0.1:7337` (yalnızca bu bilgisayardan erişilir) |
 | Pencereyi kapatmak | Pencereyi kapatmanız yeterli. İşler çalışmaya devam eder. |

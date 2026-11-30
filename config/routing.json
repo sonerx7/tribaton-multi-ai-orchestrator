@@ -1,5 +1,5 @@
 {
-  "_doc": "Which worker takes a job. Each tier lists candidates in order; the first available one runs, the next takes over when it cannot start (no quota, not signed in). 'kind' moves its preferred worker to the front. Edit freely; 'tribaton pick' shows the result. lean_workers: start workers without the user's instructions, plugins, hooks and MCP servers (far fewer tokens, no plugin clashes). auto_route: a model that fails most of its last runs (5+) moves to the back of its tier.",
+  "_doc": "Which worker takes a job. Each tier lists candidates in order; the first available one runs, the next takes over when it cannot start (no quota, not signed in). 'kind' moves its preferred worker to the front. Edit freely; 'tribaton pick' shows the result. lean_workers: start workers without the user's instructions, plugins, hooks and MCP servers (far fewer tokens, no plugin clashes). auto_route: a model that fails most of its last runs (5+) moves to the back of its tier. effort: the worker's thinking level (Claude: low..max; Codex: low/medium/high; Gemini: part of the model name). subagent_model: the cheaper model a Claude worker's subagents use. tier_minutes: default time limit per tier.",
   "lead": {
     "name": "claude",
     "model": "opus"
@@ -11,6 +11,11 @@
   },
   "cooldown_minutes": 30,
   "default_minutes": 20,
+  "tier_minutes": {
+    "light": 10,
+    "medium": 20,
+    "heavy": 30
+  },
   "max_minutes": 60,
   "lean_workers": true,
   "auto_route": true,
@@ -28,7 +33,9 @@
       },
       {
         "worker": "claude",
-        "model": "haiku"
+        "model": "haiku",
+        "effort": "low",
+        "subagent_model": "haiku"
       }
     ],
     "medium": [
@@ -44,7 +51,9 @@
       },
       {
         "worker": "claude",
-        "model": "sonnet"
+        "model": "sonnet",
+        "effort": "medium",
+        "subagent_model": "haiku"
       }
     ],
     "heavy": [
@@ -60,7 +69,9 @@
       },
       {
         "worker": "claude",
-        "model": "opus"
+        "model": "opus",
+        "effort": "high",
+        "subagent_model": "sonnet"
       }
     ]
   },

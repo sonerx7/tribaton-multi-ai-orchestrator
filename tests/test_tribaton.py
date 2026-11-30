@@ -37,6 +37,19 @@ class Routing(unittest.TestCase):
         self.assertEqual([c["worker"] for c in tribaton.pick("medium")], ["claude"])
 
 
+class Effort(unittest.TestCase):
+    def test_effort_maps_to_each_cli(self):
+        self.assertEqual(tribaton.with_effort({"worker": "claude", "model": "sonnet"}, "max")["effort"], "max")
+        self.assertEqual(tribaton.with_effort({"worker": "codex", "model": "x"}, "max")["effort"], "high")
+        agy = tribaton.with_effort({"worker": "gemini", "via": "agy", "model": "hydrogen-high$|flash"}, "low")
+        self.assertEqual(tribaton.resolve_model(agy, {"models": ["gemini-4-hydrogen-high", "gemini-4-hydrogen-low"]}),
+                         "gemini-4-hydrogen-low")
+
+    def test_tiers_carry_effort_and_cheaper_subagents(self):
+        heavy = [c for c in tribaton.candidates("heavy") if c["worker"] == "claude"][0]
+        self.assertEqual((heavy["effort"], heavy["subagent_model"]), ("high", "sonnet"))
+
+
 class Parsing(unittest.TestCase):
     def test_claude_json(self):
         raw = json.dumps({"result": "ok", "is_error": False, "usage": {"input_tokens": 5, "output_tokens": 7}})

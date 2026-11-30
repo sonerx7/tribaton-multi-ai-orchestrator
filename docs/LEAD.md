@@ -22,6 +22,12 @@ Keep small jobs, hard design and the core of the work yourself.
 | `medium` | routine code, docs, audits, research | Gemini Hydrogen -> Codex (medium) -> Claude Sonnet |
 | `heavy` | multi-step work that needs planning, critique | Codex (high) -> Gemini Neon/Hydrogen -> Claude Opus |
 
+Each tier also sets the thinking level and the subagents' model: light = low effort, subagents on Haiku; medium =
+medium effort, subagents on Haiku; heavy = high effort, subagents on Sonnet (Claude enforces both; Codex gets the
+effort; Gemini's level is part of its model name). `--effort low|medium|high|xhigh|max` overrides it for one job:
+raise it for a short but hard job instead of jumping a whole tier. Each tier has its own default time limit
+(10 / 20 / 30 min).
+
 `--kind` moves a worker to the front: `code`/`test` -> Codex, `research`/`docs`/`bulk` -> Gemini,
 `review`/`design` -> Claude. `--worker` forces one. `tribaton pick --tier T --kind K` shows the choice without running.
 Claude as a worker spends the same quota as a Claude lead, so it is the last fallback, never the default.
@@ -70,7 +76,7 @@ A worker's report is a claim. Before using it:
 2. Run the `Done when` check yourself, read the diff of the `Edit` paths, confirm nothing else changed.
 3. `tribaton verify <id> --cmd "<check>"` (exit 0 = verified) or `--accept` / `--reject "<why>"`.
 
-First failure: fix the brief, or go one tier up, and run once more. Second failure on the same job: stop sending it,
+First failure: fix the brief and run once more, or `tribaton retry <id> --up` to run it one tier heavier. Second failure on the same job: stop sending it,
 do it yourself, tell the user.
 
 ## 6. Hard rules

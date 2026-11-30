@@ -133,6 +133,7 @@ class E2E(unittest.TestCase):
         out = (self.home / "jobs" / "t-lean" / "out.txt").read_text(encoding="utf-8")
         self.assertIn("--safe-mode", out)
         self.assertIn("Read,Edit,Write,Bash,Grep,Glob", out)
+        self.assertIn("--effort low", out)  # light tier: Haiku at low effort
 
     def test_dependency_started_before_its_parent_exists(self):
         env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("claude_ok"), TRIBATON_SESSION="chat-42")
