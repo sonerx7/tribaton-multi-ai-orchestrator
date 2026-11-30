@@ -1,252 +1,32 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>tribaton</title>
-<style>
-:root{--bg:#f6f5f2;--panel:#fff;--ink:#1d1d1f;--mute:#6b6b72;--line:#dcdad4;
---claude:#d9702f;--codex:#139a82;--gemini:#6a6ae0;
---queued:#8a8a92;--running:#2f7bf0;--done:#3b82c4;--verified:#1f9d55;--failed:#d8433b;--rejected:#d99a1a;}
-@media (prefers-color-scheme:dark){:root{--bg:#141416;--panel:#1e1e22;--ink:#ececf0;--mute:#9a9aa5;--line:#34343b;
---claude:#f08a4b;--codex:#2cc3a6;--gemini:#8d8dff;--queued:#7a7a84;--running:#5b9bff;--done:#5aa0e0;--verified:#3fc378;--failed:#f06259;--rejected:#f0b542;}}
-*{box-sizing:border-box}
-html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow-x:hidden}
-header{display:flex;align-items:center;gap:8px;padding:10px 14px 6px;flex-wrap:wrap}
-.word{font-size:20px;font-weight:800;letter-spacing:-.04em}
-.chip{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:2px 9px;font-size:11.5px;color:var(--mute);white-space:nowrap}
-.sp{flex:1}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--verified);display:inline-block;margin-right:5px;animation:blink 1.5s infinite}
-.dot.off{background:var(--failed);animation:none}
-@keyframes blink{50%{opacity:.35}}
-.badge{background:var(--rejected);color:#000;border-radius:4px;font-size:10px;font-weight:700;padding:1px 6px}
-#workers{display:flex;gap:6px;padding:4px 14px 8px}
-.w{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:8px;padding:5px 8px}
-.w b{font-size:12.5px;color:var(--c)}
-.w .st{font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.w .tk{font-size:11px;font-variant-numeric:tabular-nums}
-.w.un{opacity:.65}.w.un .st{color:var(--failed)}
-#graph{flex:1;min-height:200px;margin:0 14px;position:relative;overflow-y:auto;overflow-x:hidden;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
-svg{display:block;width:100%}
-svg text{font-family:inherit;fill:var(--ink);pointer-events:none}
-.card{fill:var(--bg);stroke:var(--sc);stroke-width:1.5;cursor:pointer}
-.card.sel{stroke-width:3}
-.run{animation:pulse 1.4s ease-in-out infinite}
-@keyframes pulse{50%{stroke-opacity:.35}}
-.edge{fill:none;stroke:var(--line);stroke-width:1.2}
-.edge.flow{stroke:var(--running);stroke-width:1.6;stroke-dasharray:5 4;animation:flow .8s linear infinite}
-@keyframes flow{to{stroke-dashoffset:-9}}
-.dep{fill:none;stroke:var(--mute);stroke-width:1.2;stroke-dasharray:3 3;opacity:.8}
-svg text.m{fill:var(--mute);font-size:10px}
-#detail{position:sticky;bottom:0;left:0;right:0;background:var(--panel);border-top:1px solid var(--line);padding:8px 12px;font-size:12px;box-shadow:0 -4px 12px #0002;display:none}
-#detail h4{margin:0 0 3px;font-size:13px}
-#detail .x{float:right;cursor:pointer;color:var(--mute);border:0;background:none;font-size:16px}
-#detail p{margin:4px 0;white-space:pre-wrap;word-break:break-word}
-#detail .bar{word-break:break-word}
-footer{padding:8px 14px 10px;display:flex;flex-direction:column;gap:6px;max-height:34vh}
-.bar{display:flex;gap:8px;align-items:center;color:var(--mute);font-size:11.5px;flex-wrap:wrap}
-select{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 4px;font:inherit}
-#feed{overflow-y:auto;font-size:11.5px;min-height:40px}
-#feed div{padding:2px 0;border-bottom:1px solid var(--line);display:flex;gap:6px}
-#feed time{color:var(--mute);font-variant-numeric:tabular-nums}
-#feed i{font-style:normal;font-weight:600;min-width:52px}
-@media (min-width:800px){header,#workers,footer{margin-left:auto;margin-right:auto;width:100%;max-width:1160px}#graph{width:calc(100% - 28px);max-width:1132px;margin-left:auto;margin-right:auto}}
-</style></head><body>
+<title>Tribaton</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
 <header>
- <span class="word">tribaton</span><span class="chip" id="lead"></span><span id="mode"></span>
- <span class="sp"></span><span class="chip"><span class="dot" id="dot"></span><span id="upd">--</span></span>
+ <span class="word">tribaton</span>
+ <span class="chip" id="lead"></span>
+ <span id="mode"></span>
+ <nav id="tabs"></nav>
+ <span class="sp"></span>
+ <button class="ibtn" id="bell" type="button">&#128276;</button>
+ <button class="ibtn" id="lang" type="button"></button>
+ <span class="chip"><span class="dot" id="dot"></span><span id="upd">--</span></span>
 </header>
-<div id="workers"></div>
-<div id="graph"><svg id="svg"></svg><div id="detail"></div></div>
+<div id="sessions"><div id="schips"></div><select id="ssel"></select></div>
+<main id="main">
+ <section id="v-watch" class="view"></section>
+ <section id="v-tree" class="view"></section>
+ <section id="v-board" class="view"><div id="graph"><svg id="svg"></svg></div></section>
+ <section id="v-stats" class="view"></section>
+ <section id="v-settings" class="view"></section>
+</main>
+<aside id="drawer"></aside>
 <footer>
- <div class="bar"><label>Project <select id="proj"></select></label><span class="sp"></span><span id="tot"></span></div>
+ <div class="bar"><label><span id="projLbl"></span> <select id="proj"></select></label><button class="ibtn" id="feedTg" type="button"></button><span class="sp"></span><span id="tot"></span></div>
  <div id="feed"></div>
 </footer>
-<script>
-"use strict";
-const COL={claude:"var(--claude)",codex:"var(--codex)",gemini:"var(--gemini)"};
-const ST_COL={queued:"--queued",running:"--running",done:"--done",verified:"--verified",failed:"--failed",killed:"--failed",rejected:"--rejected"};
-const GLYPH={queued:"…",running:"▶",done:"●",verified:"✓",failed:"✕",killed:"✕",rejected:"!"};
-const NS="http://www.w3.org/2000/svg", LIMIT=12, NH=58, GAP=10;
-let state=null, selected=null, project="", demoMode=false, offline=false, tOff=0;
-
-// tiny DOM helpers: text always via textContent
-function h(tag,attrs,text){const e=document.createElement(tag);for(const k in attrs||{})e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e}
-function s(tag,attrs,text){const e=document.createElementNS(NS,tag);for(const k in attrs||{})e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e}
-const cut=(t,n)=>{t=String(t==null?"":t);return t.length>n?t.slice(0,Math.max(1,n-1))+"…":t};
-const fmtN=n=>n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"k":String(n||0);
-const fmtT=sec=>{sec=Math.max(0,Math.round(sec));return sec<60?sec+"s":sec<3600?Math.floor(sec/60)+"m"+(sec%60?String(sec%60).padStart(2,"0")+"s":""):Math.floor(sec/3600)+"h"+String(Math.floor(sec%3600/60)).padStart(2,"0")+"m"};
-const nowMs=()=>Date.now()+tOff;
-function elapsed(j){
-  if(j.started){const e=j.ended?Date.parse(j.ended):nowMs();const v=(e-Date.parse(j.started))/1000;if(isFinite(v))return v}
-  return j.seconds||0;
-}
-
-// ---- demo data ----
-function demoState(){
-  const t=Date.now(), iso=ms=>{const d=new Date(ms);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,19)};
-  const j=(id,name,proj,tier,worker,model,status,after,ago,secs,tok,sum)=>({id,name,project:proj,tier,worker,model,status,after,
-    started:status==="queued"?null:iso(t-ago*1000),ended:["running","queued"].includes(status)?null:iso(t-(ago-secs)*1000),seconds:secs,
-    tokens:{input:tok[0],output:tok[1],total:tok[0]+tok[1]},summary:sum});
-  const jobs=[
-   j("j1","audit-docs","tribaton","light","gemini","gemini-3.8-flash","verified",[],900,42,[8200,1900],"Checked 14 docs, found 3 stale links."),
-   j("j2","refactor-router","tribaton","heavy","claude","sonnet","running",["j1"],140,0,[52000,9800],"Splitting route.py into three modules."),
-   j("j3","write-tests","tribaton","medium","codex","gpt-sol-medium","running",["j1"],95,0,[21000,4400],"Adding 22 unit tests for the router."),
-   j("j4","bench-core","studio","medium","gemini","gemini-4-hydrogen-high","done",[],600,180,[30100,5200],"Benchmarks complete: p95 down 18%."),
-   j("j5","fix-crash","studio","heavy","codex","gpt-sol-high","failed",["j4"],420,75,[12000,800],"Timed out waiting for Unity editor."),
-   j("j6","draft-readme","tribaton","light","claude","haiku","queued",["j2","j3"],0,0,[0,0],"Waits for refactor and tests."),
-   j("j7","lint-pass","studio","light","gemini","gemini-3.8-flash","rejected",[],300,20,[3000,600],"Verifier rejected: changed unrelated files."),
-   j("j8","old-probe","tribaton","light","claude","haiku","killed",[],1200,30,[900,100],"Killed by lead, superseded by j2.")];
-  const ev=(ago,job,kind,text)=>({t:iso(t-ago*1000),job,kind,text});
-  return {now:iso(t),lead:{name:"claude",model:"opus"},
-   workers:[{id:"claude",label:"Claude",available:true,reason:"",models:["sonnet","haiku"],cooldown_until:null},
-    {id:"codex",label:"Codex",available:false,reason:"Out of quota until 18:00",models:[],cooldown_until:null},
-    {id:"gemini",label:"Gemini",available:true,reason:"",models:[],cooldown_until:null}],
-   jobs,events:[ev(5,"j2","note","Reading router tests"),ev(95,"j3","start","started on codex"),ev(140,"j2","start","started on claude"),
-    ev(300,"j5","fallback","codex failed, no fallback left"),ev(420,"j5","start","started on codex"),ev(780,"j4","end","bench done"),ev(900,"j1","verify","verified OK")],
-   totals:{jobs:8,tokens_by_worker:{claude:62700,codex:38200,gemini:48900}}};
-}
-
-// ---- fetch loop ----
-async function poll(){
-  if(demoMode){state=demoState();tOff=0;}
-  else{
-    try{
-      const r=await fetch("/api/state",{cache:"no-store"});
-      if(!r.ok)throw new Error(r.status);
-      state=await r.json();offline=false;tOff=state.now?Date.parse(state.now)-Date.now():0;
-      if(!isFinite(tOff))tOff=0;
-    }catch(e){
-      if(!state){demoMode=true;offline=true;state=demoState();tOff=0}
-      else offline=true;
-    }
-  }
-  render();
-}
-
-// ---- render ----
-function render(){
-  if(!state)return;
-  const d=state;
-  document.getElementById("lead").textContent="Lead: "+(d.lead&&d.lead.name||"?")+" · "+(d.lead&&d.lead.model||"?");
-  const m=document.getElementById("mode");m.textContent="";
-  if(demoMode)m.appendChild(h("span",{class:"badge"},offline?"offline":"DEMO"));
-  document.getElementById("dot").className="dot"+(offline&&!demoMode?" off":"");
-  document.getElementById("upd").textContent=new Date(nowMs()).toLocaleTimeString([], {hour12:false});
-  renderWorkers(d);renderProject(d);renderGraph(d);renderFooter(d);
-}
-const jobsOf=d=>(d.jobs||[]).filter(j=>!project||j.project===project);
-
-function renderWorkers(d){
-  const box=document.getElementById("workers");box.textContent="";
-  (d.workers||[]).forEach(w=>{
-    const run=(d.jobs||[]).filter(j=>j.worker===w.id&&j.status==="running").length;
-    let st="available";const cd=w.cooldown_until&&Date.parse(w.cooldown_until)>nowMs();
-    if(!w.available)st="unavailable";else if(cd)st="cooldown";else if(run)st="busy · "+run+" running";
-    const e=h("div",{class:"w"+(w.available?"":" un"),title:w.reason||st});
-    e.style.setProperty("--c",COL[w.id]||"var(--mute)");
-    e.appendChild(h("b",{},w.label||w.id));
-    e.appendChild(h("div",{class:"st"},!w.available&&w.reason?"unavailable: "+w.reason:st));
-    e.appendChild(h("div",{class:"tk"},fmtN(((d.totals||{}).tokens_by_worker||{})[w.id])+" tok"));
-    box.appendChild(e);
-  });
-}
-function renderProject(d){
-  const sel=document.getElementById("proj"),ps=[...new Set((d.jobs||[]).map(j=>j.project).filter(Boolean))].sort();
-  const key=ps.join("|");
-  if(sel.dataset.key!==key){sel.dataset.key=key;sel.textContent="";sel.appendChild(h("option",{value:""},"all"));
-    ps.forEach(p=>sel.appendChild(h("option",{value:p},p)));}
-  sel.value=project;
-}
-document.getElementById("proj").onchange=e=>{project=e.target.value;render()};
-
-function renderGraph(d){
-  const wrap=document.getElementById("graph"),svg=document.getElementById("svg");
-  const W=Math.max(300,wrap.clientWidth-2),pad=8,lw=(W-pad*2)/3,nw=lw-GAP;
-  const ws=(d.workers||[]).slice(0,3),jobs=jobsOf(d),pos={};
-  let maxY=130;
-  ws.forEach((w,i)=>{
-    const mine=jobs.filter(j=>j.worker===w.id).slice().reverse();// newest first
-    const shown=mine.slice(0,LIMIT),x=pad+i*lw+GAP/2;
-    shown.forEach((j,k)=>{pos[j.id]={x,y:92+k*(NH+GAP),w:nw,i};maxY=Math.max(maxY,92+k*(NH+GAP)+NH)});
-    w._more=mine.length-shown.length;w._x=x;
-  });
-  const H=Math.max(maxY+36,wrap.clientHeight-2);
-  svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.setAttribute("height",H);svg.textContent="";
-  const defs=s("defs"),mk=s("marker",{id:"ar",viewBox:"0 0 8 8",refX:7,refY:4,markerWidth:6,markerHeight:6,orient:"auto"});
-  mk.appendChild(s("path",{d:"M0 0L8 4L0 8z",style:"fill:var(--mute)"}));defs.appendChild(mk);svg.appendChild(defs);
-  ws.forEach(w=>{
-    svg.appendChild(s("rect",{x:w._x-GAP/2+1,y:60,width:lw-2,height:H-64,rx:8,style:"fill:"+COL[w.id],opacity:.07}));
-    svg.appendChild(s("text",{x:w._x+nw/2,y:78,"text-anchor":"middle","font-size":12,"font-weight":700,style:"fill:"+COL[w.id]},w.label||w.id));
-  });
-  const lx=W/2;
-  const edges=s("g"),deps=s("g"),nodes=s("g");svg.append(edges,deps,nodes);
-  nodes.appendChild(s("rect",{x:lx-55,y:8,width:110,height:30,rx:15,style:"fill:var(--ink)"}));
-  nodes.appendChild(s("text",{x:lx,y:27,"text-anchor":"middle","font-size":12,"font-weight":700,style:"fill:var(--bg)"},"Lead · "+cut(d.lead&&d.lead.name||"?",10)));
-  jobs.forEach(j=>{
-    const p=pos[j.id];if(!p)return;
-    const cx=p.x+p.w/2,my=(38+p.y)/2;
-    edges.appendChild(s("path",{class:"edge"+(j.status==="running"?" flow":""),d:"M"+lx+" 38C"+lx+" "+my+","+cx+" "+my+","+cx+" "+p.y}));
-    (j.after||[]).forEach(a=>{
-      const q=pos[a];if(!q)return;
-      const y1=q.y+NH/2,y2=p.y+NH/2;let sx,ex,c1,c2;
-      if(q.i===p.i){sx=q.x;ex=p.x;c1=sx-26;c2=ex-26}
-      else if(q.i<p.i){sx=q.x+q.w;ex=p.x;c1=sx+24;c2=ex-24}
-      else{sx=q.x;ex=p.x+p.w;c1=sx-24;c2=ex+24}
-      deps.appendChild(s("path",{class:"dep",d:"M"+sx+" "+y1+"C"+c1+" "+y1+","+c2+" "+y2+","+ex+" "+y2,"marker-end":"url(#ar)"}));
-    });
-  });
-  const chars=Math.floor((nw-24)/5.8);
-  jobs.forEach(j=>{
-    const p=pos[j.id];if(!p)return;
-    const c=ST_COL[j.status]||"--queued",g=s("g",{style:"--sc:var("+c+")"});
-    g.appendChild(s("title",{},j.name+" ["+j.status+"]"));
-    g.appendChild(s("rect",{class:"card"+(j.id===selected?" sel":"")+(j.status==="running"?" run":""),x:p.x,y:p.y,width:p.w,height:NH,rx:9}));
-    g.appendChild(s("rect",{x:p.x,y:p.y+8,width:3.5,height:NH-16,rx:2,style:"fill:var("+c+")"}));
-    g.appendChild(s("text",{x:p.x+10,y:p.y+19,"font-size":12,"font-weight":700},cut(j.name,chars-3)));
-    g.appendChild(s("text",{x:p.x+p.w-8,y:p.y+19,"font-size":12,"text-anchor":"end","font-weight":700,style:"fill:var("+c+")"},GLYPH[j.status]||"?"));
-    g.appendChild(s("text",{class:"m",x:p.x+10,y:p.y+34},cut(j.model,chars)));
-    g.appendChild(s("text",{class:"m",x:p.x+10,y:p.y+49},cut(j.tier+" · "+j.status+(j.started?" · "+fmtT(elapsed(j)):""),chars)));
-    g.addEventListener("click",()=>{selected=j.id;render()});
-    nodes.appendChild(g);
-  });
-  ws.forEach(w=>{if(w._more>0)nodes.appendChild(s("text",{class:"m",x:w._x+nw/2,y:maxY+22,"text-anchor":"middle"},"+"+w._more+" more"))});
-  if(!jobs.length)nodes.appendChild(s("text",{class:"m",x:W/2,y:120,"text-anchor":"middle"},"no jobs yet"));
-  renderDetail(d);
-}
-
-function renderDetail(d){
-  const box=document.getElementById("detail"),j=(d.jobs||[]).find(x=>x.id===selected);
-  box.textContent="";
-  if(!j){box.style.display="none";return}
-  box.style.display="block";
-  const x=h("button",{class:"x","aria-label":"close"},"×");x.onclick=()=>{selected=null;render()};
-  box.appendChild(x);
-  box.appendChild(h("h4",{},j.name+"  ["+j.status+"]"));
-  const t=j.tokens||{};
-  const row=(a,b)=>box.appendChild(h("div",{class:"bar"},a+": "+b));
-  row("id",j.id+" · "+j.project+" · "+j.worker+" · "+j.model+" · "+j.tier);
-  row("time",(j.started||"-")+" → "+(j.ended||"-")+" · "+fmtT(elapsed(j)));
-  row("tokens","in "+fmtN(t.input)+" / out "+fmtN(t.output)+" / total "+fmtN(t.total));
-  if((j.after||[]).length)row("after",j.after.join(", "));
-  box.appendChild(h("p",{},j.summary||"(no summary)"));
-}
-
-function renderFooter(d){
-  const f=document.getElementById("feed");f.textContent="";
-  const names={};(d.jobs||[]).forEach(j=>names[j.id]=j);
-  (d.events||[]).filter(e=>!project||!names[e.job]||names[e.job].project===project)
-   .slice().sort((a,b)=>String(b.t).localeCompare(String(a.t))).slice(0,15).forEach(e=>{
-    const row=h("div");
-    row.append(h("time",{},String(e.t||"").slice(11,19)),h("i",{},e.kind||""),
-      h("span",{},(names[e.job]?names[e.job].name+": ":"")+(e.text||"")));
-    f.appendChild(row);
-  });
-  const tt=d.totals||{},tk=Object.values(tt.tokens_by_worker||{}).reduce((a,b)=>a+(b||0),0);
-  document.getElementById("tot").textContent=(tt.jobs!=null?tt.jobs:(d.jobs||[]).length)+" jobs · "+fmtN(tk)+" tokens";
-}
-
-demoMode=/[?&]demo=1\b/.test(location.search);
-poll();
-setInterval(()=>{ if(demoMode&&!offline)render(); else poll(); },1500);
-addEventListener("resize",render);
-</script></body></html>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body></html>

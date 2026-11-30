@@ -11,6 +11,7 @@ Claude Code specifics:
 
 - Run `tribaton run ...` with the Bash tool's `run_in_background: true`; you are notified when it ends. Never poll.
 - Write briefs into your scratchpad directory.
+- Name the session once per chat: `tribaton session "<topic>"` (your session id is detected).
 - Open the live window once per session when you start delegating: `tribaton ui` (the user can close it any time).
 - Your own subagents (Agent tool) are still fine for work that needs this conversation's context; tribaton is for
   self-contained jobs, where Gemini and Codex save Claude quota.

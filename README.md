@@ -1,268 +1,315 @@
 # Tribaton · Multi-AI Orchestrator
 
-> **One lead AI conducts Claude Code, OpenAI Codex and Google Gemini as a team.** Smart model routing by job weight,
-> token saving, automatic quota fallback, hard time limits and a live dashboard.
-> Multi-agent orchestration for Claude, Codex and Gemini CLI / Antigravity.
+**One lead AI conducts Claude Code, OpenAI Codex and Google Gemini as one team.**
+The lead plans and decides; Tribaton routes each job to the cheapest worker that fits, runs it under a hard time
+limit, falls back when a worker runs out of quota, records time and tokens, and lets you watch every AI live in a
+small watch-tower window.
 
-**Yapımcı / geliştirici:** Soner Çakır · GitHub [@sonerx7](https://github.com/sonerx7)
+[![ci](https://github.com/sonerx7/tribaton-multi-ai-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/sonerx7/tribaton-multi-ai-orchestrator/actions/workflows/ci.yml)
+![python](https://img.shields.io/badge/python-3.9%2B-blue)
+![os](https://img.shields.io/badge/os-Windows%20%7C%20macOS%20%7C%20Linux-informational)
+![deps](https://img.shields.io/badge/dependencies-none-success)
 
-**Bir lider AI, üç worker: Claude, Codex, Gemini.** Lider işi planlar, brief yazar, `tribaton`'ya verir. tribaton işin
-ağırlığına göre o an açık ve en ucuz uygun AI'yi ve modeli seçer, süre sınırıyla çalıştırır, kota biterse
-sıradakine geçer, token ve süreyi kaydeder. Lider sonucu kontrol eder ve kabul ya da red eder. Hepsini küçük bir
-canlı pencerede izlersin.
+**Author / developer:** Soner Çakır · GitHub [@sonerx7](https://github.com/sonerx7)
+
+![Watch view: three AIs at work, live](docs/screenshots/watch.png)
+
+## Why
+
+The lead model's quota is the expensive one. Bulk reading, research, docs, test drafts and audits do not need it.
+Tribaton sends that work to Gemini and Codex, keeps Claude as the last fallback, and leaves the lead with what only it
+should do: decide, brief and check.
 
 ```mermaid
 flowchart LR
-    U([Sen]) --> L{{Lider AI<br/>Claude · Codex · Gemini}}
+    U([You]) --> L{{Lead AI<br/>Claude · Codex · Gemini}}
     L -- brief + tier --> T[tribaton run]
     T -- light --> G1[Gemini Flash]
     T -- medium --> G2[Gemini Hydrogen]
     T -- heavy / code --> C[Codex]
-    T -- review / son yedek --> CL[Claude]
-    G1 & G2 & C & CL --> R[(~/.tribaton<br/>jobs · events · ledger)]
-    R --> W[[tribaton ui<br/>canlı pencere]]
+    T -- review / last fallback --> CL[Claude]
+    G1 & G2 & C & CL --> R[(~/.tribaton<br/>jobs · live logs · ledger)]
+    R --> W[[tribaton ui<br/>watch tower]]
     R --> L
     L -- tribaton verify --> R
 ```
 
-Neden: lider modelin kotası pahalı. Toplu okuma, araştırma, doküman, test taslağı gibi işler Gemini ve Codex'te
-Claude kotasından yemez. Lider yalnız karar verir, brief yazar ve kontrol eder.
+## Features
 
-## İçindekiler
+- **Weight-based routing** - `light` / `medium` / `heavy` tiers, `--kind code|research|docs|review|...` moves the best
+  fit to the front. Gemini models are matched against what your account really lists; no model name is ever invented.
+- **Quota fallback** - a worker that answers `429`, `quota`, `rate limit` or `not logged in` cools down for 30 minutes
+  and the next candidate takes the job, without the lead doing anything.
+- **Hard limits** - every job is killed with its whole process tree 90 s after its time limit.
+- **Watch tower** - a separate app window with one live panel per AI: the running job, a progress bar against its
+  limit, and the worker's output streaming in a terminal view. Stop, retry on another AI, accept or reject from there.
+- **Board and stats** - a node graph of the lead, the worker lanes, the jobs and their dependencies; per-model success
+  rate, time and tokens; routing suggestions from your own history; an "offloaded from the lead" counter.
+- **Speed modes and subagents** - `normal` (each worker alone), `fast` (workers split jobs with their own subagents
+  and run more jobs at once), `auto` (each worker decides); per-AI subagent mode, subagent cap and parallel-job cap,
+  from the CLI or the window's Settings tab.
+- **Every chat, one window** - open four editor windows with four chats: each is its own session, all visible in one
+  watch tower, each with its title, lead AI and live job counts.
+- **Lineage tree** - a git-graph of jobs per session: what waited on what, which retry replaced which, race groups,
+  the fallback chain, and the files each job changed.
+- **Second opinion** - `tribaton race` gives the same read-only brief to several AIs at once.
+- **Any of the three can lead** - one protocol ([docs/LEAD.md](docs/LEAD.md)), thin adapters for Claude Code, Codex
+  and Gemini CLI / Antigravity.
+- **Safe by default** - workers never commit or push; git writes and `.env` reads are denied where the CLI allows it;
+  a moved git HEAD raises a warning; the installer checks your global AI rules for conflicts.
+- **Zero dependencies** - one Python file, standard library only. Windows, macOS and Linux, tested in CI.
+- **Bilingual window** - English or Turkish, from your system language.
 
-1. [Ne gerekir](#1-ne-gerekir)
-2. [Kurulum: tek komut](#2-kurulum-tek-komut)
-3. [Kurulumu AI'na yaptır](#3-kurulumu-aina-yaptır)
-4. [Her AI için ayrı kurulum (elle)](#4-her-ai-için-ayrı-kurulum-elle)
-5. [Kullanım](#5-kullanım)
-6. [Canlı pencere](#6-canlı-pencere)
-7. [Yönlendirme: hangi iş hangi AI'ye](#7-yönlendirme-hangi-iş-hangi-aiye)
-8. [Güvenlik](#8-güvenlik)
-9. [Sorun giderme](#9-sorun-giderme)
-10. [Yapı](#10-yapı)
+## Contents
 
-## 1. Ne gerekir
+1. [Requirements](#1-requirements)
+2. [Install in one command](#2-install-in-one-command)
+3. [Let your AI install it](#3-let-your-ai-install-it)
+4. [Manual install per AI](#4-manual-install-per-ai)
+5. [Usage](#5-usage)
+6. [The watch tower](#6-the-watch-tower)
+7. [Routing](#7-routing)
+8. [Safety](#8-safety)
+9. [Troubleshooting](#9-troubleshooting)
+10. [Layout and extending](#10-layout-and-extending)
 
-| Gerekli | Ne için | Kontrol |
+## 1. Requirements
+
+| Needed | For | Check |
 | --- | --- | --- |
-| Python 3.9+ | tribaton'nun kendisi (yalnız standart kütüphane, `pip install` yok) | `python --version` |
-| En az bir AI CLI, giriş yapılmış | worker olarak çalışacak AI | `tribaton doctor` |
-| Edge veya Chrome (isteğe bağlı) | küçük uygulama penceresi; yoksa normal tarayıcı sekmesi açılır | - |
+| Python 3.9+ | Tribaton itself (standard library only, no `pip install`) | `python --version` |
+| At least one AI CLI, signed in | the workers | `tribaton doctor` |
+| Edge, Chrome or Chromium (optional) | the app window; otherwise a normal browser tab opens | - |
 
-AI CLI'ları (hangisi varsa o kullanılır, hepsi şart değil):
+Worker CLIs (whatever is installed is used; none is mandatory):
 
-| AI | CLI | Kurulum | Giriş |
+| AI | CLI | Install | Sign in |
 | --- | --- | --- | --- |
-| Claude | `claude` (Claude Code) | https://docs.claude.com/claude-code | `claude` bir kez açıp giriş |
+| Claude | `claude` (Claude Code) | https://docs.claude.com/claude-code | run `claude` once |
 | Codex | `codex` | `npm i -g @openai/codex` | `codex login` |
-| Gemini | `agy` (Antigravity CLI) **veya** `gemini` (Gemini CLI) | Antigravity kurulumu / `npm i -g @google/gemini-cli` | `agy` bir kez giriş / `gemini` bir kez giriş |
+| Gemini | `agy` (Antigravity CLI) **or** `gemini` (Gemini CLI) | Antigravity installer / `npm i -g @google/gemini-cli` | run it once |
 
-Gemini için `agy` varsa tribaton onu kullanır, çünkü Neon / Hydrogen / Flash modellerini hesabın listesinden seçebilir.
-`agy` yoksa ya da model listelemiyorsa `gemini` CLI'ya düşer.
+With `agy` present, Tribaton picks Gemini models (Neon / Hydrogen / Flash) from your account's list. Without it, or
+when it lists no models, the Gemini CLI is used.
 
-## 2. Kurulum: tek komut
+## 2. Install in one command
 
 ```bash
-git clone https://github.com/<hesabın>/tribaton.git
+git clone https://github.com/sonerx7/tribaton-multi-ai-orchestrator.git tribaton
 cd tribaton
 ```
 
-**Windows (PowerShell):**
+Windows (PowerShell):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-**macOS / Linux:**
+macOS / Linux:
 
 ```bash
 sh install.sh
 ```
 
-Kurulum şunları yapar ve başka hiçbir şeye dokunmaz:
+The installer does exactly this and nothing else:
 
-- `tribaton` komutunu PATH'e ekler (Windows: kullanıcı PATH'ine `tribaton\bin`; macOS/Linux: `~/.local/bin/tribaton` linki).
-- Her AI'ye lider adaptörünü yazar. Adaptör, `docs/LEAD.md` protokolünü gösteren kısa bir nottur:
+- **Checks your global AI rules** in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` and
+  `~/AGENTS.md` for rules that clash with Tribaton (for example "use Codex only when I say so"). It prints each with
+  its file and line. An AI limited by such a rule is disabled in `~/.tribaton/routing.json`; your global files are
+  never changed. Keep it on anyway with `--allow codex`.
+- Puts `tribaton` (and the short `tb`) on your PATH: Windows user PATH, or a link in `~/.local/bin`.
+- Writes the lead adapter for each AI, a short pointer to [docs/LEAD.md](docs/LEAD.md):
 
-  | AI | Nereye | Nasıl |
+  | AI | Where | How |
   | --- | --- | --- |
-  | Claude Code | `~/.claude/skills/tribaton/SKILL.md` | yeni skill dosyası |
-  | Codex | `~/.codex/AGENTS.md` | `<!-- tribaton:begin -->` ... `<!-- tribaton:end -->` bloğu eklenir, dosyanın geri kalanı korunur |
-  | Gemini CLI / Antigravity | `~/.gemini/GEMINI.md` | aynı işaretli blok |
+  | Claude Code | `~/.claude/skills/tribaton/SKILL.md` | a new skill |
+  | Codex | `~/.codex/AGENTS.md` | a `<!-- tribaton:begin -->` ... `<!-- tribaton:end -->` block; the rest of the file is kept |
+  | Gemini CLI / Antigravity | `~/.gemini/GEMINI.md` | the same marked block |
 
-- **Global kural kontrolü:** `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` ve `~/AGENTS.md`
-  içinde Tribaton'la çakışan kural arar (ör. "Codex yalnız ben söyleyince", "subagent kullanma"). Bulduğunu dosya ve
-  satır numarasıyla yazar. Bir AI'yi kısıtlayan kural varsa o AI'yi `~/.tribaton/routing.json` içinde kapatır.
-  Global dosyalara dokunmaz. Kuralı bilerek aşmak için: `--allow codex`.
-- Sonunda `tribaton doctor` çalışır ve hangi AI'nin şu an iş alabildiğini yazar.
+- Runs `tribaton doctor` to show which AIs can work right now.
 
-Seçenekler: `--only claude,codex` (yalnız bazıları), `--dry-run` (ne değişeceğini göster), `--allow codex,gemini` (global kurala rağmen açık tut), `--uninstall` (adaptörleri
-ve PATH girdisini kaldır; `~/.tribaton` durumu kalır). Yeni bir terminal aç, sonra `tribaton doctor`.
+Options: `--only claude,codex`, `--dry-run`, `--allow codex,gemini`, `--uninstall` (removes adapters and the PATH
+entry; your history in `~/.tribaton` stays). Open a new terminal afterwards.
 
-## 3. Kurulumu AI'na yaptır
+## 3. Let your AI install it
 
-Repoyu klonla, klasörde AI'ni aç (Claude Code, Codex ya da Gemini CLI) ve şunu yapıştır:
+Clone the repo, open your AI (Claude Code, Codex or Gemini CLI) in that folder and paste:
 
-> Bu klasör `tribaton`: lider AI'nin işleri Claude, Codex ve Gemini worker'larına dağıttığı bir sistem. README.md'yi
-> oku. Sonra: (1) `python --version` ile Python 3.9+ olduğunu doğrula. (2) `python install.py --dry-run` çalıştır,
-> çıktıyı bana göster. (3) Onaylarsam `python install.py` çalıştır. (4) `python tribaton.py doctor` çıktısındaki her
-> `NO` satırı için README'nin 9. bölümündeki çözümü bana söyle; giriş gerektiren adımları benim yapmam gerekir,
-> şifre ya da anahtar isteme. (5) `python -m unittest discover -s tests` çalıştır ve sonucu bildir.
+> This folder is Tribaton, a system where a lead AI hands jobs to Claude, Codex and Gemini workers. Read README.md.
+> Then: (1) confirm Python 3.9+ with `python --version`. (2) Run `python install.py --dry-run` and show me the output,
+> including the global rule check. (3) If I approve, run `python install.py`. (4) For every `NO` line in
+> `python tribaton.py doctor`, tell me the fix from section 9 of the README; sign-in steps are mine to do, never ask
+> me for a password or key. (5) Run `python -m unittest discover -s tests` and report the result.
 
-Kurulumdan sonra herhangi bir AI'ye "bu işi tribaton ile dağıt" demen yeterli; adaptör protokolü ona okutur.
+After that, tell any of your AIs "split this work with Tribaton"; the adapter makes it read the protocol.
 
-## 4. Her AI için ayrı kurulum (elle)
+## 4. Manual install per AI
 
-Kurulum script'i kullanmak istemezsen her parçayı elle koy. `<TRIBATON>` repo klasörünün tam yolu (eğik çizgiyle,
-ör. `C:/Users/ben/tribaton`).
+`<TRIBATON>` is the full path of the repo folder, with forward slashes (for example `C:/Users/me/tribaton`).
 
-**Ortak (bir kez):** `<TRIBATON>/bin` klasörünü PATH'e ekle. Ya da her yerde `python <TRIBATON>/tribaton.py` yaz.
+**Common, once:** add `<TRIBATON>/bin` to PATH, or call `python <TRIBATON>/tribaton.py` everywhere.
 
-**Claude Code (lider olacaksa):**
+**Claude Code as lead:** copy `adapters/claude/SKILL.md` to `~/.claude/skills/tribaton/SKILL.md`, replace
+`{{TRIBATON_ROOT}}` with `<TRIBATON>`, restart Claude Code; `tribaton` appears among the skills.
 
-1. `~/.claude/skills/tribaton/` klasörünü aç.
-2. `adapters/claude/SKILL.md` dosyasını oraya kopyala, içindeki `{{TRIBATON_ROOT}}` yerine `<TRIBATON>` yaz.
-3. Claude Code'u yeniden başlat. `/skills` listesinde `tribaton` görünür.
+**Codex as lead:** append `adapters/codex/AGENTS.md` to `~/.codex/AGENTS.md` (create it if missing) and replace
+`{{TRIBATON_ROOT}}`. If the Codex sandbox blocks writing to `~/.tribaton` or the network, allow `tribaton` once.
 
-**Codex (lider olacaksa):**
+**Gemini CLI / Antigravity as lead:** append `adapters/gemini/GEMINI.md` to `~/.gemini/GEMINI.md` and replace
+`{{TRIBATON_ROOT}}`. In the default mode shell commands ask for approval; allow `tribaton` once per session.
 
-1. `adapters/codex/AGENTS.md` içeriğini `~/.codex/AGENTS.md` sonuna ekle (dosya yoksa oluştur), `{{TRIBATON_ROOT}}` yerine
-   `<TRIBATON>` yaz.
-2. Codex sandbox'ı `~/.tribaton` yazmayı ve ağı kısıtlıyorsa `tribaton` komutuna bir kez izin ver.
+**Worker only:** no adapter needed. The CLI must be installed and signed in.
 
-**Gemini CLI / Antigravity (lider olacaksa):**
+## 5. Usage
 
-1. `adapters/gemini/GEMINI.md` içeriğini `~/.gemini/GEMINI.md` sonuna ekle, `{{TRIBATON_ROOT}}` yerine `<TRIBATON>` yaz.
-2. Varsayılan modda shell komutları onay ister; `tribaton` için oturum başına bir kez izin ver.
-
-**Yalnız worker olacaksa** hiçbir adaptör gerekmez: CLI kurulu ve giriş yapılmış olsun, yeter.
-
-## 5. Kullanım
-
-Lider AI bunları kendisi çalıştırır. Elle de kullanılabilir.
+The lead runs these itself; you can too.
 
 ```bash
-tribaton doctor                              # hangi AI açık, hangi modeller var (kısa hali: tb doctor)
-tribaton pick --tier medium --kind code          # bu işi kim alır (çalıştırmadan)
+tribaton doctor                                   # which AIs are up, which models they list
+tribaton pick --tier medium --kind code           # who would take this job (dry run)
 tribaton run audit-docs --tier medium --kind docs --brief brief.md --minutes 15 --workdir .
-tribaton status                                  # worker'lar ve son işler
-tribaton show <id>                               # bir işin raporu
-tribaton verify <id> --cmd "python -m pytest"    # kontrol: exit 0 = verified
-tribaton verify <id> --reject "testler kırık"    # ya da elle
-tribaton ui                                      # canlı pencere
-tribaton note "faz 2 başladı"                    # pencerenin akışına not
-tribaton reset                                   # kota bekleme sürelerini sıfırla
+tribaton race review-api --tier heavy --workers gemini,codex --brief review.md --readonly
+tribaton status                                   # workers and recent jobs
+tribaton show <id>                                # one job and its report
+tribaton stop <id>                                # stop a running job
+tribaton retry <id> --worker claude               # run a brief again, on the same or another AI
+tribaton verify <id> --cmd "python -m pytest"     # exit 0 = verified
+tribaton verify <id> --reject "tests fail"        # or by hand
+tribaton stats                                    # success rate, time, tokens per model + suggestions
+tribaton ui                                       # the watch tower
+tribaton session "payment refactor"               # name this chat's session in the window
+tribaton settings --speed fast                    # fast | normal | auto
+tribaton settings --worker codex --subagents off --parallel 1
+tribaton note "phase 2 started"                   # a line in the window's feed
+tribaton reset                                    # clear quota cooldowns
 ```
 
-Brief şablonu (en fazla ~40 satır):
+The brief (at most ~40 lines):
 
 ```
-Goal: <tek cümle, istenen sonuç>
-Read: <tam dosya / klasör yolları>
-Edit: <worker'ın değiştirebileceği tek yerler; salt okuma ise "none">
-Do not: <yapmayacakları>
-Done when: <worker'ın çalıştırıp raporlayacağı komut ve beklenen sonuç>
-Report: <son mesajda olması gerekenler>
+Goal: <one sentence, the result wanted>
+Read: <exact files or folders>
+Edit: <the only files or folders the worker may change; "none" for a read-only job>
+Do not: <what to skip>
+Done when: <a command the worker runs and its expected result>
+Report: <what the final message must hold>
 ```
 
-`tribaton run` iş bitene kadar bekler ve tek satır JSON basar: `id`, `status`, `worker`, `model`, `seconds`, `tokens`, `out`.
-Lider onu arka planda başlatır ve aynı anda birkaç iş yürütebilir. `--after <id>` bir işi diğerinin bitmesine bağlar;
-pencerede bağımlılık oku olarak görünür.
+`tribaton run` blocks until the worker ends and prints one JSON line: `id`, `status`, `worker`, `model`, `seconds`,
+`tokens`, `out`. The lead starts it in the background and may run several at once. `--after <id>` chains jobs; the
+board draws the dependency.
 
-Lider protokolünün tamamı: [docs/LEAD.md](docs/LEAD.md).
+The full lead protocol: [docs/LEAD.md](docs/LEAD.md).
 
-## 6. Canlı pencere
+## 6. The watch tower
 
 ```bash
-tribaton ui              # 460x760 küçük uygulama penceresi (Edge / Chrome --app)
-tribaton ui --size 900x700
-tribaton ui --browser    # normal tarayıcı sekmesi
+tribaton ui                 # app window, 460x760
+tribaton ui --size 1400x860
+tribaton ui --browser       # a normal browser tab
 ```
 
-- Üstte lider ve üç worker: açık mı, kaç iş yürütüyor, kota beklemesinde mi, harcadığı token.
-- Ortada graf: lider düğümü, her AI için bir şerit, her iş bir kart (model, tier, durum, süre). Çalışan işin kenarı
-  akar; `verified` yeşil, `failed`/`killed` kırmızı, `rejected` turuncu. Karta tıkla: rapor, token, zamanlar.
-- Altta proje filtresi ve olay akışı (başladı, bitti, yedeğe geçti, doğrulandı, uyarı).
+![Tree: lineage of jobs per session](docs/screenshots/tree.png)
 
-Pencere yalnız `127.0.0.1:7337` dinler (`TRIBATON_PORT` ile değişir), dışarıya açık değildir. Sunucu ilk `tribaton ui` ile
-arka planda başlar. **VS Code içinde:** `Ctrl+Shift+P` > `Simple Browser: Show` > `http://127.0.0.1:7337`.
-Demo verisiyle görmek için: `ui/index.html?demo=1` dosyasını tarayıcıda aç.
-
-## 7. Yönlendirme: hangi iş hangi AI'ye
-
-`config/routing.json` (kişisel kopya: `~/.tribaton/routing.json`, varsa o kazanır):
-
-| Tier | Ne için | Sıra (ilk açık olan alır) |
+| Watch (narrow, Turkish) | Settings | Stats |
 | --- | --- | --- |
-| `light` | arama, liste, format, basit kontrol | Gemini Flash > Gemini CLI > Claude Haiku |
-| `medium` | rutin kod, doküman, denetim, araştırma | Gemini Hydrogen > Codex (medium) > Claude Sonnet |
-| `heavy` | planlama isteyen çok adımlı iş, eleştiri | Codex (high) > Gemini Neon/Hydrogen > Claude Opus |
+| ![watch](docs/screenshots/watch-small.png) | ![settings](docs/screenshots/settings.png) | ![stats](docs/screenshots/stats.png) |
 
-| `--kind` | Öne geçen |
+- **Watch** - one panel per AI: availability, the running job with a progress bar against its limit, and the worker's
+  live output. Claude and Codex stream as they work; Antigravity reports at the end, so its panel shows a working
+  indicator until then. Buttons: Stop, Retry on another AI, Accept, Reject.
+- **Sessions bar** - one chip per lead chat (every editor window and chat that uses Tribaton): title, lead AI, app,
+  running and queued counts. Pick one to filter every view.
+- **Tree** - the lineage of jobs: dependencies, retries, races, fallback chains and changed files; click a node to
+  jump along its links.
+- **Settings** - speed mode and per-AI subagent mode, subagent cap and parallel-job cap. Claude's "off" is enforced
+  (its subagent tool is blocked); for Codex and Gemini it is an instruction in the brief.
+- **Board** - the lead, a lane per AI, every job as a node, dependency arrows and race groups. Click a node for its
+  report, tokens and tries.
+- **Stats** - per-model success rate, time and tokens, suggestions from your own history, and how many tokens the
+  workers handled instead of the lead.
+- Desktop notification when a job ends (the bell asks for permission once). English or Turkish from your system
+  language, switchable.
+
+The server listens on `127.0.0.1:7337` only (`TRIBATON_PORT` changes it) and starts in the background with the first
+`tribaton ui`. Actions need a custom header, so other web pages cannot trigger them.
+**Inside VS Code:** `Ctrl+Shift+P` > `Simple Browser: Show` > `http://127.0.0.1:7337`.
+With sample data: open `ui/index.html?demo=1` in a browser.
+
+## 7. Routing
+
+`config/routing.json` (a personal copy in `~/.tribaton/routing.json` wins when present):
+
+| Tier | For | Order (first available takes it) |
+| --- | --- | --- |
+| `light` | lookups, lists, format changes, simple checks | Gemini Flash > Gemini CLI > Claude Haiku |
+| `medium` | routine code, docs, audits, research | Gemini Hydrogen > Codex (medium) > Claude Sonnet |
+| `heavy` | multi-step work that needs planning, critique | Codex (high) > Gemini Neon/Hydrogen > Claude Opus |
+
+| `--kind` | Moved to the front |
 | --- | --- |
 | `code`, `test` | Codex |
 | `research`, `docs`, `bulk` | Gemini |
 | `review`, `design` | Claude |
 
-- Gemini modelleri regex listesidir (`neon-high$|neon|hydrogen-high$`). tribaton bunları hesabın `agy models` listesiyle
-  eşler; hesapta Neon yoksa sıradakini alır. Uydurma model adı hiç seçilmez.
-- Claude worker, Claude lider ile aynı kotayı harcar; bu yüzden her tier'da son yedektir.
-- Bir AI'yi tamamen kapatmak: `"enabled": {"codex": false}`.
-- Kota bitince / giriş yoksa (ilk 2 dakikada `429`, `quota`, `rate limit`, `not logged in` gibi hata): o AI
-  `cooldown_minutes` (30) dakika dinlenir, iş otomatik sıradakine geçer.
+- Gemini models are regex lists (`neon-high$|neon|hydrogen-high$`) matched against `agy models`.
+- A Claude worker spends the same quota as a Claude lead, so it is the last fallback in every tier.
+- Turn an AI off: `"enabled": {"codex": false}`.
+- `tribaton stats` reads your history and suggests moving an unreliable model down or a reliable one up.
 
-Bu makinede ölçülen (2026-11-30, aynı küçük iş, `light` tier):
+Measured on the author's machine (2026-11-30, the same small job, `light` tier):
 
-| Worker | Model | Süre | Token |
+| Worker | Model | Time | Tokens |
 | --- | --- | --- | --- |
 | Gemini (agy) | gemini-3.8-flash-medium | 15 s | 19.8k |
-| Claude | haiku | 10 s | 120.4k (çoğu cache okuma; kullanıcı CLAUDE.md ve eklentileri yüklenir) |
-| Codex | varsayılan (gpt-6.2-sol) | 74 s | 27.8k |
+| Claude | haiku | 8-10 s | 120k (mostly cache reads of the user's global instructions and plugins) |
+| Codex | default (gpt-6.2-sol) | 74 s | 27.8k |
 
-## 8. Güvenlik
+## 8. Safety
 
-- **Hiçbir worker commit, push, tag, merge ya da pull request yapmaz.** Kural metni her brief'in başına eklenir
-  ([rules/WORKER_RULES.md](rules/WORKER_RULES.md)). Claude için git yazma komutları `--disallowedTools` ile,
-  Antigravity için [config/agy-settings.json](config/agy-settings.json) deny listesiyle de kapalıdır. Codex ve Gemini
-  CLI'da yalnız kural metni ve kendi sandbox'ları vardır. İş sırasında git HEAD değişirse akışta uyarı çıkar.
-- Worker'lar `.env` okumaz (Claude ve Antigravity'de deny listesi). Brief'e anahtar, `.env` değeri ya da kişisel veri
-  yazma.
-- Worker'lar izin sormadan çalışır (headless mod bunu gerektirir). Asıl sınır brief'in `Edit` satırı ve liderin
-  sonradan diff kontrolüdür. Bu yüzden `tribaton verify` adımı atlanmaz.
-- Her iş `--minutes` + 90 saniyede süreç ağacıyla birlikte öldürülür.
+- **No worker ever commits, pushes, tags, merges or opens a pull request.** The rule text is prepended to every brief
+  ([rules/WORKER_RULES.md](rules/WORKER_RULES.md)). For Claude, git writes are also blocked with `--disallowedTools`;
+  for Antigravity with the deny list in [config/agy-settings.json](config/agy-settings.json). Codex and Gemini CLI
+  have the rule text and their own sandbox. A git HEAD that moves during a job raises a warning in the feed.
+- Workers never read `.env` files (deny lists for Claude and Antigravity). Never put a key, a `.env` value or personal
+  data in a brief.
+- Workers run headless without asking for permission; that is what headless mode requires. The real limit is the
+  brief's `Edit` line and the lead's diff check, which is why `verify` is never skipped.
+- `race` refuses to start without `--readonly`: racers share the working directory.
 
-## 9. Sorun giderme
+## 9. Troubleshooting
 
-| Belirti | Çözüm |
+| Symptom | Fix |
 | --- | --- |
-| `tribaton: command not found` | Yeni terminal aç. Hâlâ yoksa `python <TRIBATON>/tribaton.py ...` kullan ya da PATH'i kontrol et. |
+| `tribaton: command not found` | Open a new terminal, or use `python <TRIBATON>/tribaton.py`. On macOS/Linux make sure `~/.local/bin` is on PATH. |
 | doctor: `codex not signed in` | `codex login` |
-| doctor: `agy lists no models` | `agy` ile bir kez giriş yap; kota bitmiş olabilir. `gemini` CLI kuruluysa o kullanılır. |
-| doctor: `gemini CLI not signed in` | `gemini` bir kez çalıştırıp giriş yap ya da `GEMINI_API_KEY` ortam değişkenini ayarla. |
-| doctor: `claude CLI not found` | Claude Code'u kur; worker olarak gerekmezse `"enabled": {"claude": false}`. |
-| `no worker available` | Hepsi kapalı ya da kota beklemesinde. `tribaton doctor`, gerekirse `tribaton reset`. |
-| İş `killed` | Süre yetmedi: işi böl ya da `--minutes` artır (en fazla `max_minutes`). |
-| Pencere boş / `offline` | `tribaton serve` elle çalıştır, hata mesajına bak; port doluysa `TRIBATON_PORT=7400 tribaton ui`. |
-| Codex lider, tribaton çalışmıyor | Codex sandbox'ı `~/.tribaton` yazmayı engelliyor: komuta bir kez izin ver. |
+| doctor: `agy lists no models` | Sign in to `agy` once; the quota may be used up. The Gemini CLI is used if installed. |
+| doctor: `gemini CLI not signed in` | Run `gemini` once and sign in, or set `GEMINI_API_KEY`. |
+| doctor: `disabled in routing.json` | A global rule limited this AI at install time. Re-run `python install.py --allow <ai>` if you want it on. |
+| `no worker available` | All are off or cooling down: `tribaton doctor`, then `tribaton reset` if needed. |
+| Job `killed` | The time limit ran out: split the job or raise `--minutes` (up to `max_minutes`). |
+| Window empty or `offline` | Run `tribaton serve` and read the error; if the port is taken, `TRIBATON_PORT=7400 tribaton ui`. |
+| Codex as lead cannot run tribaton | Its sandbox blocks `~/.tribaton`: allow the command once. |
 
-## 10. Yapı
+## 10. Layout and extending
 
 ```
-tribaton.py                 CLI + yönlendirme + çalıştırıcı + pencere sunucusu (tek dosya, stdlib)
-config/routing.json     tier / kind / model sırası, kota bekleme süresi
-config/agy-settings.json Antigravity deny listesi
-rules/WORKER_RULES.md   her işin başına eklenen worker kuralları
-docs/LEAD.md            lider protokolü (tek kaynak; adaptörler buna işaret eder)
-adapters/{claude,codex,gemini}/  her AI'nin lider adaptörü
-ui/index.html           canlı pencere (tek dosya, kütüphane yok)
-install.py / .ps1 / .sh kurulum
-tests/                  çevrimdışı testler: python -m unittest discover -s tests
-~/.tribaton/                durum: jobs/<id>/{job.json,brief.md,out.txt,raw.txt}, events.jsonl, ledger.tsv, workers.json
+tribaton.py                 CLI, routing, runner, live log, window server (one file, standard library)
+config/routing.json         tiers, kinds, model order, cooldown
+config/agy-settings.json    Antigravity deny list
+rules/WORKER_RULES.md       prepended to every job
+docs/LEAD.md                the lead protocol (single source; adapters point here)
+adapters/{claude,codex,gemini}/   lead adapters
+ui/                         the watch tower (no libraries)
+install.py / .ps1 / .sh     installer with the global rule check
+tests/                      unit + end-to-end tests with fake workers: python -m unittest discover -s tests
+~/.tribaton/                state: jobs/<id>/{job.json,brief.md,raw.txt,out.txt}, events.jsonl, ledger.tsv, workers.json
 ```
 
-Yeni bir AI eklemek: `tribaton.py` içinde `probe`, `build_cmd`, `parse_output` fonksiyonlarına bir dal, `routing.json`'a
-aday satırları, `adapters/<ai>/` altına adaptör ve `install.py` `TARGETS` girdisi.
+Adding an AI: a branch in `probe`, `build_cmd` and `parse_output` in `tribaton.py`, candidate rows in
+`routing.json`, an adapter in `adapters/<ai>/`, and a `TARGETS` entry in `install.py`. `TRIBATON_BIN_<NAME>`
+overrides any worker's command, which is how the tests run without an AI account.
 
 ---
 
-**Tribaton** · Yapımcı ve geliştirici: **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · Tüm hakları saklıdır.
+**Tribaton** · created and developed by **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · All rights reserved.

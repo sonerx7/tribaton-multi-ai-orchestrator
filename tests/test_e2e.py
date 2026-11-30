@@ -1,0 +1,203 @@
+"""End-to-end tests with fake workers: quota fallback, stop, live log, and the window's HTTP API.
+Runs on Windows, macOS and Linux without any AI account. Run: python -m unittest discover -s tests"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FAKE = str(Path(__file__).resolve().parent / "fake_worker.py")
+
+
+def fake(mode: str) -> str:
+    return json.dumps([sys.executable, FAKE, mode])
+
+
+class E2E(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.work = Path(tempfile.mkdtemp())
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        (self.home / "workers.json").write_text(json.dumps({
+            "claude": {"available": True, "checked": now, "via": "cli"},
+            "codex": {"available": False, "checked": now, "reason": "test"},
+            "gemini": {"available": True, "checked": now, "via": "agy", "models": ["gemini-3.8-flash-medium"]}}))
+        # every worker is a fake that fails by default, so a test can never reach a real AI account
+        self.env = dict(os.environ, TRIBATON_HOME=str(self.home), TRIBATON_BIN_CLAUDE=fake("quota"),
+                        TRIBATON_BIN_CODEX=fake("quota"), TRIBATON_BIN_AGY=fake("quota"),
+                        TRIBATON_BIN_GEMINI=fake("quota"))
+
+    def run_cli(self, *args, env=None, wait=True):
+        cmd = [sys.executable, str(ROOT / "tribaton.py"), *args]
+        if not wait:
+            return subprocess.Popen(cmd, env=env or self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return subprocess.run(cmd, env=env or self.env, capture_output=True, text=True, timeout=120)
+
+    def job(self, jid):
+        return json.loads((self.home / "jobs" / jid / "job.json").read_text(encoding="utf-8"))
+
+    def test_quota_falls_back_to_next_worker(self):
+        env = dict(self.env, TRIBATON_BIN_AGY=fake("quota"), TRIBATON_BIN_CLAUDE=fake("claude_ok"))
+        p = self.run_cli("run", "fallback", "--tier", "light", "--text", "Goal: test", "--workdir", str(self.work),
+                         "--id", "t-fallback", env=env)
+        out = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual((out["status"], out["worker"]), ("done", "claude"), p.stdout)
+        workers = json.loads((self.home / "workers.json").read_text())
+        self.assertTrue(workers["gemini"]["cooldown_until"], "gemini should cool down after a 429")
+        self.assertEqual(self.job("t-fallback")["tries"], ["gemini:gemini-3.8-flash-medium", "claude:haiku"])
+        self.assertIn("fake report", self.job("t-fallback")["summary"])
+
+    def test_gemini_success_records_tokens(self):
+        env = dict(self.env, TRIBATON_BIN_AGY=fake("agy_ok"))
+        p = self.run_cli("run", "gem", "--tier", "light", "--text", "Goal: test", "--workdir", str(self.work),
+                         "--id", "t-gem", env=env)
+        out = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual((out["status"], out["worker"], out["tokens"]["total"]), ("done", "gemini", 42))
+
+    def test_stop_kills_a_running_job_and_log_streams(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("slow"))
+        proc = self.run_cli("run", "slow", "--tier", "light", "--worker", "claude", "--text", "Goal: test",
+                            "--workdir", str(self.work), "--id", "t-slow", env=env, wait=False)
+        raw = self.home / "jobs" / "t-slow" / "raw.txt"
+        for _ in range(100):  # wait until output streams to disk while the job runs
+            if raw.exists() and "step 2" in raw.read_text(encoding="utf-8", errors="replace"):
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.job("t-slow")["status"], "running")
+        self.assertIn("step 2", raw.read_text(encoding="utf-8"))
+        self.run_cli("stop", "t-slow", env=env)
+        proc.wait(timeout=30)
+        job = self.job("t-slow")
+        self.assertEqual(job["status"], "killed")
+        self.assertIn("stopped", job["summary"])
+
+
+    def test_normal_mode_forbids_subagents_and_blocks_claude_tool(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("echo"))
+        self.run_cli("run", "n", "--tier", "light", "--worker", "claude", "--text", "Goal: x", "--id", "t-n",
+                     "--workdir", str(self.work), env=env)
+        out = (self.home / "jobs" / "t-n" / "out.txt").read_text(encoding="utf-8")
+        self.assertIn("Do not start subagents", out)
+        self.assertIn(" Agent ", out + " ")
+
+    def test_fast_mode_allows_subagents(self):
+        self.run_cli("settings", "--speed", "fast")
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("echo"))
+        self.run_cli("run", "f", "--tier", "light", "--worker", "claude", "--text", "Goal: x", "--id", "t-f",
+                     "--workdir", str(self.work), env=env)
+        out = (self.home / "jobs" / "t-f" / "out.txt").read_text(encoding="utf-8")
+        self.assertIn("at most 5 at a time", out)
+        self.assertNotIn(" Agent ", out + " ")
+        self.assertEqual(self.job("t-f")["subagents"], "on")
+
+    def test_parallel_limit_queues_second_job(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("slow"))  # normal mode: one job per worker at a time
+        args = ("--tier", "light", "--worker", "claude", "--text", "Goal: x", "--workdir", str(self.work))
+        p1 = self.run_cli("run", "a", *args, "--id", "t-a", env=env, wait=False)
+        for _ in range(100):
+            if (self.home / "jobs" / "t-a" / "job.json").exists() and self.job("t-a")["status"] == "running":
+                break
+            time.sleep(0.1)
+        p2 = self.run_cli("run", "b", *args, "--id", "t-b", env=env, wait=False)
+        time.sleep(4)
+        self.assertEqual(self.job("t-b")["status"], "queued")
+        self.run_cli("stop", "t-a", env=env)
+        for _ in range(100):
+            if self.job("t-b")["status"] == "running":
+                break
+            time.sleep(0.2)
+        self.assertEqual(self.job("t-b")["status"], "running")
+        self.run_cli("stop", "t-b", env=env)
+        p1.wait(timeout=30)
+        p2.wait(timeout=30)
+
+
+    def test_dependency_started_before_its_parent_exists(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("claude_ok"), TRIBATON_SESSION="chat-42")
+        args = ("--tier", "light", "--worker", "claude", "--text", "Goal: x", "--workdir", str(self.work))
+        child = self.run_cli("run", "child", *args, "--id", "t-child", "--after", "t-parent", env=env, wait=False)
+        time.sleep(1.5)
+        self.run_cli("run", "parent", *args, "--id", "t-parent", env=env)
+        child.wait(timeout=60)
+        self.assertEqual(self.job("t-child")["status"], "done")
+        self.assertEqual(self.job("t-child")["session"], "chat-42")
+
+
+class Api(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["TRIBATON_HOME"] = tempfile.mkdtemp()
+        sys.path.insert(0, str(ROOT))
+        import tribaton  # if another test imported it first, its temp TRIBATON_HOME is used; both are throwaway
+        cls.t = tribaton
+        jid = "t-api"
+        d = cls.t.JOBS / jid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "raw.txt").write_text('line one\n{"type":"assistant","message":{"content":[{"type":"tool_use",'
+                                   '"name":"Read","input":{"file":"a.py"}}]}}\n', encoding="utf-8")
+        cls.t.save_job({"id": jid, "name": "api", "status": "done", "worker": "gemini",
+                        "tokens": {"total": 10}, "created": cls.t.now()})
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), cls.t.Handler)
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=10) as r:
+            return r.read().decode("utf-8")
+
+    def post(self, path, body, header=True):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"X-Tribaton": "1"} if header else {})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+
+    def test_state_and_totals(self):
+        s = json.loads(self.get("/api/state"))
+        self.assertEqual(s["totals"]["offloaded_tokens"], 10)
+        self.assertEqual(s["jobs"][0]["id"], "t-api")
+
+    def test_log_is_readable(self):
+        log = json.loads(self.get("/api/log?id=t-api&from=0"))
+        self.assertIn("line one", log["text"])
+        self.assertIn("> Read", log["text"])
+        self.assertGreater(log["next"], 0)
+
+    def test_post_needs_header(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.post("/api/job/t-api/verify", {"ok": True}, header=False)
+        self.assertEqual(cm.exception.code, 403)
+
+    def test_settings_api(self):
+        st = self.post("/api/settings", {"speed": "fast"})
+        self.assertEqual(st["workers"]["gemini"]["subagents"], "on")
+        st = self.post("/api/settings", {"worker": "gemini", "subagents": "off", "max_parallel": 2})
+        self.assertEqual((st["workers"]["gemini"]["subagents"], st["workers"]["gemini"]["max_parallel"]), ("off", 2))
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.post("/api/settings", {"speed": "warp"})
+        self.assertEqual(cm.exception.code, 400)
+        self.post("/api/settings", {"speed": "normal"})
+
+    def test_verify_from_window(self):
+        self.assertTrue(self.post("/api/job/t-api/verify", {"ok": True, "note": "looks right"})["ok"])
+        self.assertEqual(self.t.load_job("t-api")["status"], "verified")
+
+    def test_ui_served_and_nothing_outside(self):
+        self.assertIn("<html", self.get("/").lower())
+        with self.assertRaises(urllib.error.HTTPError):
+            self.get("/../tribaton.py")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -27,14 +28,17 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
 EVENTS = HOME / "events.jsonl"
 LEDGER = HOME / "ledger.tsv"
 WORKERS = HOME / "workers.json"
+SETTINGS = HOME / "settings.json"
+SESSIONS = HOME / "sessions.json"
 PORT = int(os.environ.get("TRIBATON_PORT") or 7337)
 IS_WIN = os.name == "nt"
 WORKER_IDS = ("claude", "codex", "gemini")
@@ -72,6 +76,126 @@ def config() -> dict:
     return load_json(user if user.exists() else ROOT / "config" / "routing.json", {})
 
 
+# Speed modes. "subagents": off = the worker does the job alone; auto = it decides; on = it should split the job.
+# "max_parallel": how many tribaton jobs one worker may run at the same time.
+SPEEDS = {
+    "normal": {"subagents": "off", "max_subagents": 0, "max_parallel": 1},
+    "auto": {"subagents": "auto", "max_subagents": 3, "max_parallel": 2},
+    "fast": {"subagents": "on", "max_subagents": 5, "max_parallel": 3},
+}
+SUBAGENT_MODES = ("off", "auto", "on")
+
+
+def settings() -> dict:
+    """Effective settings: the speed preset, then per-worker overrides from ~/.tribaton/settings.json."""
+    raw = load_json(SETTINGS, {})
+    speed = raw.get("speed") if raw.get("speed") in SPEEDS else "normal"
+    out = {"speed": speed, "workers": {}}
+    for wid in WORKER_IDS:
+        w = dict(SPEEDS[speed])
+        w.update({k: v for k, v in (raw.get("workers", {}).get(wid) or {}).items() if k in w})
+        w["subagents"] = w["subagents"] if w["subagents"] in SUBAGENT_MODES else "off"
+        w["max_subagents"] = max(0, min(int(w["max_subagents"]), 16))
+        w["max_parallel"] = max(1, min(int(w["max_parallel"]), 8))
+        out["workers"][wid] = w
+    return out
+
+
+def save_settings(speed: str | None = None, worker: str | None = None, **values) -> dict:
+    """Change the speed (which resets per-worker overrides) or one worker's values."""
+    raw = load_json(SETTINGS, {})
+    if speed:
+        if speed not in SPEEDS:
+            raise ValueError(f"speed must be one of {', '.join(SPEEDS)}")
+        raw = {"speed": speed, "workers": {}}
+    if worker:
+        if worker not in WORKER_IDS:
+            raise ValueError("unknown worker")
+        cur = raw.setdefault("workers", {}).setdefault(worker, {})
+        for k, v in values.items():
+            if v is None:
+                continue
+            if k == "subagents" and v not in SUBAGENT_MODES:
+                raise ValueError(f"subagents must be one of {', '.join(SUBAGENT_MODES)}")
+            cur[k] = v if k == "subagents" else int(v)
+    save_json(SETTINGS, raw)
+    st = settings()
+    event("note", f"settings: speed {st['speed']}" + (f", {worker} {values}" if worker else ""))
+    return st
+
+
+def subagent_text(w: dict) -> str:
+    """The part of the prompt that tells a worker whether to use its own subagents."""
+    if w["subagents"] == "off":
+        return "Subagents: do this job yourself, in one session. Do not start subagents or parallel agents."
+    n = w["max_subagents"]
+    if w["subagents"] == "on":
+        return (f"Subagents: speed matters. Split the job into independent parts and run them in parallel with "
+                f"your own subagent or parallel-task feature, at most {n} at a time. Never let two of them edit the "
+                f"same file. Check their results before your final report.")
+    return (f"Subagents: you may use your own subagents for independent parts if that is clearly faster, at most "
+            f"{n} at a time; for a small job, work alone. Never let two of them edit the same file.")
+
+
+def current_session() -> dict:
+    """Which lead chat is calling. Many editor windows and chats share one ~/.tribaton; this keeps them apart.
+    TRIBATON_SESSION wins; else the lead CLI's own session id; else the editor window plus the folder."""
+    env = os.environ
+    lead = ("claude" if env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID") else
+            "codex" if any(k.startswith("CODEX_") for k in env) else
+            "gemini" if any(k.startswith(("GEMINI_CLI", "ANTIGRAVITY")) for k in env) else "")
+    sid = env.get("TRIBATON_SESSION") or env.get("CLAUDE_CODE_SESSION_ID") or env.get("CODEX_SESSION_ID") or ""
+    if not sid:
+        window = env.get("VSCODE_PID") or env.get("TERM_SESSION_ID") or env.get("WT_SESSION") or ""
+        sid = f"{lead or 'shell'}-{Path.cwd().name}-{window}".rstrip("-")
+    app = ("VS Code" if env.get("VSCODE_PID") or env.get("TERM_PROGRAM") == "vscode" else
+           env.get("TERM_PROGRAM") or "terminal")
+    return {"id": sid[:80], "lead": lead, "app": app}
+
+
+def name_session(title: str) -> dict:
+    sess = current_session()
+    data = load_json(SESSIONS, {})
+    data[sess["id"]] = {"title": title[:80], "lead": sess["lead"], "app": sess["app"], "cwd": str(Path.cwd()),
+                        "named": now()}
+    save_json(SESSIONS, data)
+    return {**sess, "title": title}
+
+
+def sessions(jobs: list) -> list:
+    """One row per lead chat: its title, lead, folder, and how many of its jobs run or wait."""
+    named = load_json(SESSIONS, {})
+    rows: dict = {}
+    for j in sorted(jobs, key=lambda j: j.get("created") or ""):
+        sid = j.get("session") or "unknown"
+        r = rows.setdefault(sid, {"id": sid, "title": (named.get(sid) or {}).get("title") or "",
+                                  "lead": j.get("session_lead") or (named.get(sid) or {}).get("lead", ""),
+                                  "app": j.get("session_app") or (named.get(sid) or {}).get("app", ""),
+                                  "project": j.get("project", ""), "first": j.get("created"), "jobs": 0,
+                                  "running": 0, "queued": 0, "failed": 0})
+        r["last"] = j.get("ended") or j.get("started") or j.get("created")
+        r["jobs"] += 1
+        st = j.get("status")
+        r["running"] += st == "running"
+        r["queued"] += st == "queued"
+        r["failed"] += st in ("failed", "killed", "rejected")
+        r["title"] = r["title"] or j.get("project", "")
+    for sid, n in named.items():  # a chat that named itself but has no job yet
+        rows.setdefault(sid, {"id": sid, "title": n.get("title", ""), "lead": n.get("lead", ""),
+                              "app": n.get("app", ""), "project": Path(n.get("cwd", "")).name,
+                              "first": n.get("named"), "last": n.get("named"), "jobs": 0, "running": 0,
+                              "queued": 0, "failed": 0})
+    return sorted(rows.values(), key=lambda r: r.get("last") or "", reverse=True)
+
+
+def git_changes(wd: Path) -> set:
+    """Paths git reports as changed or new in the working tree (empty outside a git repo)."""
+    rc, txt = run_quick(["git", "-C", str(wd), "status", "--porcelain", "-uall"], 20)
+    if rc != 0:
+        return set()
+    return {ln[3:].strip().strip('"') for ln in txt.splitlines() if len(ln) > 3}
+
+
 def event(kind: str, text: str, job: str = "") -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     with EVENTS.open("a", encoding="utf-8") as fh:
@@ -80,6 +204,15 @@ def event(kind: str, text: str, job: str = "") -> None:
 
 def which(name: str) -> str | None:
     return shutil.which(name)
+
+
+def binx(name: str) -> list[str]:
+    """Command for a worker CLI. TRIBATON_BIN_<NAME> overrides it (a full command line, e.g. for tests)."""
+    override = os.environ.get(f"TRIBATON_BIN_{name.upper()}")
+    if override:  # a JSON list (safe with spaces on every OS) or a plain command line
+        return json.loads(override) if override.lstrip().startswith("[") else shlex.split(override)
+    path = which(name)
+    return [path] if path else []
 
 
 def run_quick(cmd: list[str], timeout: int = 30) -> tuple[int, str]:
@@ -143,6 +276,23 @@ def cooling(w: dict) -> bool:
     return bool(until) and dt.datetime.fromisoformat(until) > dt.datetime.now()
 
 
+def why_failed(raw: str) -> str:
+    """One readable line for a worker that could not start: the error field of a JSON reply, else the last line."""
+    for line in reversed(raw.strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                d = json.loads(line)
+                msg = d.get("error") or d.get("message") or d.get("result")
+                if msg:
+                    return str(msg if not isinstance(msg, dict) else msg.get("message", msg)).strip()
+            except Exception:
+                pass
+        if line:
+            return line
+    return "could not start"
+
+
 def cool_down(wid: str, why: str) -> None:
     data = load_json(WORKERS, {})
     mins = int(config().get("cooldown_minutes", 30))
@@ -201,24 +351,26 @@ def build_cmd(c: dict, out_txt: Path, prompt: str, wd: Path) -> tuple[list[str],
     if w == "claude":
         deny = [f"Bash(git {g}:*)" for g in GIT_WRITES] + ["Bash(gh pr:*)", "Bash(gh repo:*)", "Read(**/.env)",
                                                             "Read(**/.env.*)"]
-        argv = [which("claude"), "-p", "--output-format", "json", "--permission-mode", "bypassPermissions",
-                "--disallowedTools", *deny]
+        if c.get("subagents") == "off":
+            deny += ["Agent", "Task"]  # Claude's subagent tool (named Task in older versions)
+        argv = [*binx("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode",
+                "bypassPermissions", "--disallowedTools", *deny]
         if c.get("model"):
             argv += ["--model", c["model"]]
         return argv, prompt
     if w == "codex":
-        argv = [which("codex"), "exec", "-s", "workspace-write", "--skip-git-repo-check", "-o", str(out_txt)]
+        argv = [*binx("codex"), "exec", "-s", "workspace-write", "--skip-git-repo-check", "-o", str(out_txt)]
         if c.get("model"):
             argv += ["-m", c["model"]]
         if c.get("effort"):
             argv += ["-c", f"model_reasoning_effort={c['effort']}"]
         return argv + ["-"], prompt
     if c.get("via") == "agy":
-        argv = [which("agy"), "-p", prompt, "--model", c["model"], "--dangerously-skip-permissions",
+        argv = [*binx("agy"), "-p", prompt, "--model", c["model"], "--dangerously-skip-permissions",
                 "--settings", str(ROOT / "config" / "agy-settings.json"), "--output-format", "json",
                 "--add-dir", str(wd)]
         return argv, None
-    argv = [which("gemini"), "-p", "Do the job described above.", "-o", "json", "--approval-mode", "auto_edit"]
+    argv = [*binx("gemini"), "-p", "Do the job described above.", "-o", "json", "--approval-mode", "auto_edit"]
     if c.get("model"):
         argv += ["-m", c["model"]]
     return argv, prompt
@@ -234,6 +386,17 @@ def parse_output(c: dict, raw: str, out_txt: Path) -> tuple[str, dict, bool]:
             data = json.loads(m.group(0))
         except Exception:
             data = None
+    if c["worker"] == "claude":  # stream-json: the last {"type":"result"} line holds the answer and usage
+        for line in reversed(raw.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and '"result"' in line:
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                if d.get("type") == "result" or "result" in d:
+                    data = d
+                    break
     if c["worker"] == "codex":
         text = out_txt.read_text(encoding="utf-8", errors="replace") if out_txt.exists() else ""
         t = re.search(r"tokens used\s*:?\s*\n?\s*([\d,.]+)", raw, re.I)
@@ -296,7 +459,7 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
     d = JOBS / job["id"]
     out_txt = d / "out.txt"
     argv, stdin_text = build_cmd(c, out_txt, prompt, wd)
-    if not argv[0]:
+    if not argv or not argv[0]:
         return "nostart", f"{c['worker']} binary not found"
     env = dict(os.environ)
     env.pop("CLAUDECODE", None)  # let a nested `claude -p` start inside a Claude Code session
@@ -309,16 +472,42 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
         return "nostart", str(exc)
     job.update(pid=proc.pid)
     save_job(job)
-    try:
-        raw, _ = proc.communicate(stdin_text.encode("utf-8") if stdin_text else None, timeout=minutes * 60 + 90)
-        raw = raw.decode("utf-8", errors="replace")
-    except subprocess.TimeoutExpired:
-        kill_tree(proc)
-        raw = (proc.communicate()[0] or b"").decode("utf-8", errors="replace")
-        (d / "raw.txt").write_text(raw, encoding="utf-8")
+    raw_path = d / "raw.txt"
+    with raw_path.open("ab") as fh:  # stream the worker's output to disk so the window can show it live
+        def pump():
+            reader = getattr(proc.stdout, "read1", proc.stdout.read)
+            for chunk in iter(lambda: reader(4096), b""):
+                fh.write(chunk)
+                fh.flush()
+
+        def feed():
+            try:
+                proc.stdin.write(stdin_text.encode("utf-8"))
+                proc.stdin.close()
+            except Exception:
+                pass
+
+        threads = [threading.Thread(target=pump, daemon=True)]
+        if stdin_text:
+            threads.append(threading.Thread(target=feed, daemon=True))
+        for t in threads:
+            t.start()
+        killed = False
+        deadline = t0 + minutes * 60 + 90
+        while proc.poll() is None:
+            if time.time() > deadline or (d / "stop").exists():
+                kill_tree(proc)
+                killed = True
+                break
+            time.sleep(0.5)
+        proc.wait()
+        threads[0].join(5)
+    raw = raw_path.read_text(encoding="utf-8", errors="replace")
+    if killed:
+        job["summary"] = "stopped by the user" if (d / "stop").exists() else "killed: time limit reached"
         return "killed", raw
-    (d / "raw.txt").write_text(raw, encoding="utf-8")
     text, usage, ok = parse_output(c, raw, out_txt)
+    usage["total"] = usage.get("total") or usage.get("input", 0) + usage.get("output", 0)
     job.update(tokens=usage, summary=text.strip()[:1200])
     out_txt.write_text(text, encoding="utf-8")
     if proc.returncode == 0 and ok:
@@ -329,64 +518,125 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
     return "failed", raw
 
 
+def running_on(worker: str, except_id: str = "") -> int:
+    return sum(1 for j in all_jobs() if j.get("status") == "running" and j.get("worker") == worker
+               and j.get("id") != except_id)
+
+
+def new_id() -> str:
+    return f"{dt.datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
+
+
 def cmd_run(a) -> int:
+    """Run a job; whatever goes wrong, the job never stays 'queued' or 'running' with no runner behind it."""
+    try:
+        return run_job(a)
+    except BaseException as exc:
+        jid = getattr(a, "id", None)
+        if jid and job_path(jid).exists():
+            job = load_json(job_path(jid), {})
+            if job.get("status") in ("queued", "running"):
+                job.update(status="failed", ended=now(), summary=f"runner error: {exc!r}"[:500])
+                save_job(job)
+                event("end", f"failed: runner error {type(exc).__name__}", jid)
+        raise
+
+
+def run_job(a) -> int:
     cfg = config()
     brief = Path(a.brief).read_text(encoding="utf-8") if a.brief else a.text
     if not brief:
         raise SystemExit("give --brief FILE or --text '...'")
     wd = Path(a.workdir or os.getcwd()).resolve()
     minutes = max(1, min(int(a.minutes or cfg.get("default_minutes", 20)), int(cfg.get("max_minutes", 60))))
-    jid = f"{dt.datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
+    jid = a.id = a.id or new_id()
     job = {"id": jid, "name": a.name, "project": a.project or wd.name, "tier": a.tier, "kind": a.kind or "",
-           "worker": "", "model": "", "status": "queued", "after": [x for x in (a.after or "").split(",") if x],
+           "worker": "", "model": "", "status": "queued", "after": [x for x in (a.after or "").split(",") if x], "group": a.group or "",
+           "retry_of": a.retry_of or "",
            "created": now(), "started": None, "ended": None, "seconds": 0, "minutes": minutes,
            "tokens": {"input": 0, "output": 0, "total": 0}, "summary": "", "workdir": str(wd), "tries": []}
+    sess = current_session()
+    if a.session:
+        sess["id"] = a.session
+    job.update(session=sess["id"], session_lead=sess["lead"], session_app=sess["app"])
     (JOBS / jid).mkdir(parents=True, exist_ok=True)
     (JOBS / jid / "brief.md").write_text(brief, encoding="utf-8")
     save_job(job)
-    event("note", f"queued '{a.name}' ({a.tier}{'/' + a.kind if a.kind else ''})", jid)
-    for dep in job["after"]:  # wait for the jobs this one builds on
-        while load_job(dep).get("status") not in FINAL:
-            time.sleep(3)
+    event("note", f"queued ({a.tier}{'/' + a.kind if a.kind else ''})", jid)
+    for dep in job["after"]:  # wait for the jobs this one builds on (they may not exist yet if started together)
+        t_wait = time.time()
+        while True:
+            hits = list(JOBS.glob(f"{dep}*/job.json"))
+            st = load_json(hits[0], {}).get("status") if len(hits) == 1 else None
+            if st in FINAL:
+                break
+            if st is None and time.time() - t_wait > 120:
+                job.update(status="failed", ended=now(), summary=f"dependency {dep} not found")
+                save_job(job)
+                event("end", f"failed: dependency {dep} not found", jid)
+                return 1
+            if (JOBS / jid / "stop").exists():
+                break
+            time.sleep(2)
     rules = (ROOT / "rules" / "WORKER_RULES.md").read_text(encoding="utf-8")
-    prompt = f"{rules}\n\n## Your job (hard limit {minutes} min; wrap up at 80%)\n\n{brief}"
+    prompt = f"{rules}\n- {{{{SUBAGENTS}}}}\n\n## Your job (hard limit {minutes} min; wrap up at 80%)\n\n{brief}"
     tried: set[str] = set()
     head0 = git_head(wd)
+    before = git_changes(wd)
     status = "failed"
     while True:
+        if (JOBS / jid / "stop").exists():
+            status = "killed"
+            job["summary"] = "stopped by the user before it started"
+            break
         cands = pick(a.tier, a.kind or "", a.worker or "", tried)
+        st = settings()["workers"]
+        free = [c for c in cands if running_on(c["worker"], jid) < st[c["worker"]]["max_parallel"]]
+        if cands and not free:  # every fitting worker is at its parallel limit: wait for a slot
+            time.sleep(2)
+            continue
+        cands = free
         if not cands:
             status = "failed"
             job["summary"] = job["summary"] or "no worker available (all missing, signed out, or cooling down)"
-            event("end", f"'{a.name}': no worker available", jid)
+            event("end", "no worker available", jid)
             break
-        c = cands[0]
+        c = dict(cands[0], **{k: st[cands[0]["worker"]][k] for k in ("subagents", "max_subagents")})
         tried.add(c["worker"])
+        job.update(subagents=c["subagents"], max_subagents=c["max_subagents"])
         job.update(worker=c["worker"], model=c.get("model") or "default", status="running", started=now())
         job["tries"].append(f"{c['worker']}:{job['model']}")
         save_job(job)
-        event("start", f"'{a.name}' -> {LABELS[c['worker']]} {job['model']} ({minutes} min)", jid)
+        event("start", f"-> {LABELS[c['worker']]} {job['model']} ({minutes} min)", jid)
         t0 = time.time()
-        status, raw = attempt(job, c, prompt, wd, minutes)
+        status, raw = attempt(job, c, prompt.replace("{{SUBAGENTS}}", subagent_text(c)), wd, minutes)
         job["seconds"] = int(time.time() - t0)
         if status == "nostart":
-            cool_down(c["worker"], raw.strip().splitlines()[-1] if raw.strip() else "could not start")
+            cool_down(c["worker"], why_failed(raw))
             continue
         break
     head1 = git_head(wd)
     if head0 and head1 and head0 != head1:
-        event("note", f"WARNING '{a.name}': git HEAD moved during the job (a worker committed?)", jid)
+        event("note", f"WARNING: git HEAD moved during the job (a worker committed?)", jid)
         job["warning"] = "git HEAD moved"
+    # what this job changed: paths that became dirty during it (other jobs in the same folder may add noise)
+    job["changed"] = sorted(git_changes(wd) - before)[:200]
     job.update(status=status, ended=now(), pid=None)
     save_job(job)
     t = job["tokens"]
     with LEDGER.open("a", encoding="utf-8") as fh:
         fh.write("\t".join(map(str, [now(), job["project"], a.name, job["worker"], job["model"], status,
                                      job["seconds"], t["input"], t["output"], t["total"]])) + "\n")
-    event("end", f"'{a.name}' {status} in {job['seconds']}s on {job['worker'] or '-'}", jid)
+    event("end", f"{status} in {job['seconds']}s on {job['worker'] or '-'}", jid)
     print(json.dumps({"id": jid, "status": status, "worker": job["worker"], "model": job["model"],
                       "seconds": job["seconds"], "tokens": t, "out": str(JOBS / jid / "out.txt")}))
     return 0 if status == "done" else 1
+
+
+def set_verdict(job: dict, ok: bool, note: str) -> None:
+    job.update(status="verified" if ok else "rejected", verify_note=note)
+    save_job(job)
+    event("verify", f"{'verified' if ok else 'REJECTED'}: {note[:160]}", job["id"])
 
 
 def cmd_verify(a) -> int:
@@ -394,16 +644,145 @@ def cmd_verify(a) -> int:
     if a.cmd:
         p = subprocess.run(a.cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            cwd=job.get("workdir"), timeout=600)
-        rc, txt = p.returncode, (p.stdout or "") + (p.stderr or "")
-        ok = rc == 0
-        note = f"check `{a.cmd}` -> rc {rc}: {txt.strip()[-200:]}"
+        ok = p.returncode == 0
+        note = f"check `{a.cmd}` -> rc {p.returncode}: {((p.stdout or '') + (p.stderr or '')).strip()[-200:]}"
     else:
         ok, note = bool(a.accept), a.reject or "accepted by lead"
-    job.update(status="verified" if ok else "rejected", verify_note=note)
-    save_job(job)
-    event("verify", f"'{job['name']}' {'verified' if ok else 'REJECTED'}: {note[:160]}", job["id"])
+    set_verdict(job, ok, note)
     print(job["status"], "-", note)
     return 0 if ok else 1
+
+
+def spawn_run(name: str, tier: str, brief_file: Path, workdir: str, project: str, worker: str = "",
+              kind: str = "", minutes: int = 0, group: str = "", retry_of: str = "", session: str = "") -> str:
+    """Start `tribaton run` as a detached process; return its job id at once."""
+    jid = new_id()
+    argv = [sys.executable, str(Path(__file__).resolve()), "run", name, "--tier", tier, "--brief", str(brief_file),
+            "--workdir", workdir, "--project", project, "--id", jid]
+    for flag, val in (("--worker", worker), ("--kind", kind), ("--group", group), ("--retry-of", retry_of),
+                      ("--session", session)):
+        if val:
+            argv += [flag, val]
+    if minutes:
+        argv += ["--minutes", str(minutes)]
+    kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+    return jid
+
+
+def stop_job(job: dict) -> None:
+    (JOBS / job["id"] / "stop").write_text(now(), encoding="utf-8")  # the runner sees it within a second
+    event("note", "stop requested", job["id"])
+
+
+def retry_job(job: dict, worker: str = "") -> str:
+    brief = JOBS / job["id"] / "brief.md"
+    jid = spawn_run(job["name"] + "-retry", job.get("tier") or "medium", brief, job.get("workdir") or os.getcwd(),
+                    job.get("project") or "", worker, job.get("kind", ""), job.get("minutes", 0), job.get("group", ""),
+                    job["id"], job.get("session", ""))
+    event("note", f"retry of {job['id']}" + (f" on {LABELS.get(worker, worker)}" if worker else ""), jid)
+    return jid
+
+
+def cmd_race(a) -> int:
+    """Same brief on several workers at once, for a second opinion. Racers share the workdir: read-only briefs only."""
+    if not a.readonly:
+        raise SystemExit("racers share the working directory: use a read-only brief (Edit: none) and pass --readonly")
+    wd = Path(a.workdir or os.getcwd()).resolve()
+    group = f"race-{a.name}-{uuid.uuid4().hex[:3]}"
+    ids = [spawn_run(f"{a.name}@{w}", a.tier, Path(a.brief).resolve(), str(wd), a.project or wd.name, w,
+                     a.kind or "", a.minutes or 0, group) for w in a.workers.split(",") if w]
+    event("note", f"race {group}: {', '.join(ids)}")
+    print(json.dumps({"group": group, "ids": ids}))
+    return 0
+
+
+def ledger_rows() -> list:
+    rows = []
+    if LEDGER.exists():
+        for line in LEDGER.read_text(encoding="utf-8", errors="replace").splitlines():
+            p = line.split("\t")
+            if len(p) >= 10:
+                rows.append({"t": p[0], "worker": p[3], "model": p[4], "status": p[5], "seconds": int(p[6] or 0),
+                             "tokens": int(p[9] or 0) or int(p[7] or 0) + int(p[8] or 0)})
+    return rows
+
+
+def stats() -> dict:
+    """Per worker and model: runs, success rate, average time and tokens; plus routing suggestions."""
+    groups: dict = {}
+    for r in ledger_rows():
+        groups.setdefault((r["worker"] or "-", r["model"] or "-"), []).append(r)
+    rows = []
+    for (w, m), rs in sorted(groups.items()):
+        ok = sum(r["status"] == "done" for r in rs)
+        rows.append({"worker": w, "model": m, "runs": len(rs), "ok": ok, "rate": round(ok / len(rs), 2),
+                     "avg_seconds": round(sum(r["seconds"] for r in rs) / len(rs)),
+                     "avg_tokens": round(sum(r["tokens"] for r in rs) / len(rs))})
+    tips = []
+    for r in rows:
+        if r["runs"] >= 3 and r["rate"] < 0.5:
+            tips.append(f"{r['worker']} {r['model']}: {r['ok']}/{r['runs']} done - move it down in routing.json")
+        elif r["runs"] >= 5 and r["rate"] >= 0.9 and r["worker"] != "claude":
+            tips.append(f"{r['worker']} {r['model']}: {r['ok']}/{r['runs']} done, avg {r['avg_seconds']}s - "
+                        f"reliable; consider it first for its tier")
+    if not rows:
+        tips.append("no runs yet - suggestions appear after a few jobs")
+    return {"rows": rows, "suggestions": tips}
+
+
+def cmd_stats(a) -> int:
+    st = stats()
+    if a.json:
+        print(json.dumps(st, indent=1))
+        return 0
+    print(f"{'worker':7} {'model':28} {'runs':>4} {'ok%':>4} {'avg s':>6} {'avg tok':>8}")
+    for r in st["rows"]:
+        print(f"{r['worker']:7} {r['model'][:28]:28} {r['runs']:>4} {int(r['rate'] * 100):>4} {r['avg_seconds']:>6}"
+              f" {r['avg_tokens']:>8}")
+    for t in st["suggestions"]:
+        print("* " + t)
+    return 0
+
+
+def log_text(jid: str, start: int) -> dict:
+    """New output of a job since byte offset `start`, made readable (Claude's stream-json becomes plain lines)."""
+    job = load_job(jid)
+    raw = JOBS / job["id"] / "raw.txt"
+    if not raw.exists():
+        return {"text": "", "next": 0, "status": job.get("status")}
+    with raw.open("rb") as fh:
+        fh.seek(max(0, start))
+        chunk = fh.read(256 * 1024)
+    cut = chunk.rfind(b"\n") + 1 if job.get("status") == "running" else len(chunk)  # whole lines only
+    chunk = chunk[:cut]
+    out = [readable(line) for line in chunk.decode("utf-8", errors="replace").splitlines()]
+    return {"text": "\n".join(x for x in out if x), "next": max(0, start) + cut, "status": job.get("status")}
+
+
+def readable(line: str) -> str:
+    s = line.strip()
+    if not (s.startswith("{") and s.endswith("}")):
+        return line.rstrip()
+    try:
+        d = json.loads(s)
+    except Exception:
+        return line.rstrip()
+    kind = d.get("type")
+    if kind == "assistant":
+        parts = []
+        for c in (d.get("message") or {}).get("content") or []:
+            if c.get("type") == "text" and c.get("text"):
+                parts.append(c["text"].strip())
+            elif c.get("type") == "tool_use":
+                arg = json.dumps(c.get("input") or {}, ensure_ascii=False)
+                parts.append(f"> {c.get('name')} {arg[:160]}")
+        return "\n".join(parts)
+    if kind == "result":
+        return f"= {'error' if d.get('is_error') else 'finished'} ({d.get('num_turns', '?')} turns)"
+    if kind in ("system", "user", "rate_limit_event"):
+        return ""
+    return s[:200]
 
 
 def all_jobs(limit: int = 200) -> list[dict]:
@@ -439,7 +818,18 @@ def state() -> dict:
                    "reason": w.get("reason", ""), "models": w.get("models", [])[:12],
                    "cooldown_until": w.get("cooldown_until") if cooling(w) else None})
     return {"now": now(), "lead": config().get("lead", {}), "workers": wl, "jobs": jobs, "events": ev,
-            "totals": {"jobs": len(jobs), "tokens_by_worker": tok}, "version": VERSION}
+            "totals": totals(jobs, tok), "settings": settings(), "sessions": sessions(jobs), "version": VERSION}
+
+
+def totals(jobs: list, tok: dict) -> dict:
+    lead = config().get("lead", {}).get("name", "claude")
+    today = dt.date.today().isoformat()
+    final = [j for j in jobs if j.get("status") in FINAL]
+    good = [j for j in final if j.get("status") in ("done", "verified")]
+    return {"jobs": len(jobs), "tokens_by_worker": tok,
+            "offloaded_tokens": sum(v for k, v in tok.items() if k != lead),  # work the lead's quota did not pay for
+            "runs_today": sum(1 for j in jobs if (j.get("created") or "").startswith(today)),
+            "success_rate": round(len(good) / len(final), 2) if final else None}
 
 
 def cmd_status(a) -> int:
@@ -486,6 +876,30 @@ def cmd_doctor(a) -> int:
     return 0
 
 
+def cmd_settings(a) -> int:
+    if a.speed or a.worker:
+        if (a.subagents or a.max_subagents is not None or a.parallel is not None) and not a.worker:
+            raise SystemExit("--subagents, --max-subagents and --parallel need --worker")
+        save_settings(a.speed, a.worker, subagents=a.subagents, max_subagents=a.max_subagents,
+                      max_parallel=a.parallel)
+    st = settings()
+    print(f"speed: {st['speed']}   (fast | normal | auto)")
+    for wid, w in st["workers"].items():
+        print(f"  {LABELS[wid]:7} subagents {w['subagents']:4} max {w['max_subagents']:<2} parallel jobs {w['max_parallel']}")
+    return 0
+
+
+def cmd_session(a) -> int:
+    if a.title:
+        s = name_session(" ".join(a.title))
+        event("note", f"session named: {s['title']}")
+    else:
+        s = current_session()
+        s["title"] = (load_json(SESSIONS, {}).get(s["id"]) or {}).get("title", "")
+    print(json.dumps(s, ensure_ascii=False))
+    return 0
+
+
 def cmd_note(a) -> int:
     event("note", a.text, a.job or "")
     return 0
@@ -502,6 +916,10 @@ def cmd_reset(a) -> int:
 
 
 # -------------------------------------------------------------------------------------------------------------- ui
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css",
+        ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # quiet
         pass
@@ -513,14 +931,63 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def reply(self, data, code: int = 200) -> None:
+        self.send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json")
+
     def do_GET(self):
-        path = self.path.split("?")[0]
-        if path == "/api/state":
-            self.send(200, json.dumps(state(), ensure_ascii=False).encode("utf-8"), "application/json")
-        elif path in ("/", "/index.html"):
-            self.send(200, (ROOT / "ui" / "index.html").read_bytes(), "text/html; charset=utf-8")
-        else:
-            self.send(404, b"not found", "text/plain")
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        try:
+            if u.path == "/api/state":
+                return self.reply(state())
+            if u.path == "/api/stats":
+                return self.reply(stats())
+            if u.path == "/api/settings":
+                return self.reply(settings())
+            if u.path == "/api/log":
+                return self.reply(log_text(q.get("id", ""), int(q.get("from", 0) or 0)))
+        except (SystemExit, ValueError) as exc:
+            return self.reply({"error": str(exc)}, 404)
+        name = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
+        f = (ROOT / "ui" / name).resolve()
+        if (ROOT / "ui").resolve() in f.parents and f.is_file():  # nothing outside ui/ is served
+            return self.send(200, f.read_bytes(), MIME.get(f.suffix, "application/octet-stream"))
+        self.send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        # A custom header cannot be sent cross-site without CORS, so other web pages cannot drive these actions.
+        if self.headers.get("X-Tribaton") != "1":
+            return self.reply({"error": "missing X-Tribaton header"}, 403)
+        if self.path == "/api/settings":
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                vals = {k: body.get(k) for k in ("subagents", "max_subagents", "max_parallel")}
+                return self.reply(save_settings(body.get("speed"), body.get("worker"), **vals))
+            except (ValueError, TypeError) as exc:
+                return self.reply({"error": str(exc)}, 400)
+        m = re.fullmatch(r"/api/job/([\w-]+)/(stop|retry|verify)", self.path)
+        if not m:
+            return self.reply({"error": "unknown action"}, 404)
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            job = load_job(m.group(1))
+        except (SystemExit, ValueError) as exc:
+            return self.reply({"error": str(exc)}, 404)
+        act = m.group(2)
+        if act == "stop":
+            if job.get("status") != "running":
+                return self.reply({"error": "job is not running"}, 409)
+            stop_job(job)
+            return self.reply({"ok": True})
+        if act == "retry":
+            worker = body.get("worker") or ""
+            if worker and worker not in WORKER_IDS:
+                return self.reply({"error": "unknown worker"}, 400)
+            return self.reply({"ok": True, "id": retry_job(job, worker)})
+        ok = bool(body.get("ok"))
+        note = str(body.get("note") or ("accepted in the window" if ok else "rejected in the window"))[:500]
+        set_verdict(job, ok, note)
+        return self.reply({"ok": True})
 
 
 def port_open(port: int) -> bool:
@@ -538,7 +1005,7 @@ def cmd_serve(a) -> int:
 
 
 def app_browser() -> str | None:
-    cands = ["msedge", "chrome", "google-chrome", "chromium", "brave"]
+    cands = ["msedge", "microsoft-edge", "chrome", "google-chrome", "chromium", "chromium-browser", "brave"]
     if IS_WIN:
         pf = [os.environ.get(k, "") for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
         cands += [str(Path(p) / s) for p in pf if p for s in (r"Microsoft\Edge\Application\msedge.exe",
@@ -594,7 +1061,32 @@ def main(argv=None) -> int:
     r.add_argument("--workdir")
     r.add_argument("--project")
     r.add_argument("--after", help="comma-separated job ids to wait for")
+    r.add_argument("--id", help=argparse.SUPPRESS)
+    r.add_argument("--group", help=argparse.SUPPRESS)
+    r.add_argument("--retry-of", help=argparse.SUPPRESS)
+    r.add_argument("--session", help="lead chat id (default: detected from the lead CLI or editor window)")
     r.set_defaults(fn=cmd_run)
+    rc = sub.add_parser("race", help="same read-only brief on several workers at once (second opinion)")
+    rc.add_argument("name")
+    rc.add_argument("--tier", required=True, choices=["light", "medium", "heavy"])
+    rc.add_argument("--workers", default="gemini,claude", help="comma-separated, e.g. gemini,codex")
+    rc.add_argument("--brief", required=True)
+    rc.add_argument("--readonly", action="store_true", help="confirm the brief changes no files")
+    rc.add_argument("--kind")
+    rc.add_argument("--minutes", type=int)
+    rc.add_argument("--workdir")
+    rc.add_argument("--project")
+    rc.set_defaults(fn=cmd_race)
+    rt = sub.add_parser("retry", help="run a finished job's brief again, on the same or another worker")
+    rt.add_argument("id")
+    rt.add_argument("--worker", choices=WORKER_IDS)
+    rt.set_defaults(fn=lambda a: (print(retry_job(load_job(a.id), a.worker or "")), 0)[1])
+    stp = sub.add_parser("stop", help="stop a running job")
+    stp.add_argument("id")
+    stp.set_defaults(fn=lambda a: (stop_job(load_job(a.id)), print("stop requested"), 0)[2])
+    st = sub.add_parser("stats", help="success rate, time and tokens per worker and model, with suggestions")
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(fn=cmd_stats)
     v = sub.add_parser("verify", help="mark a job verified or rejected")
     v.add_argument("id")
     vg = v.add_mutually_exclusive_group(required=True)
@@ -615,6 +1107,16 @@ def main(argv=None) -> int:
     p.add_argument("--worker", choices=WORKER_IDS)
     p.set_defaults(fn=cmd_pick)
     sub.add_parser("doctor", help="probe the three CLIs").set_defaults(fn=cmd_doctor)
+    ses = sub.add_parser("session", help="show this chat's session, or name it: tribaton session <title>")
+    ses.add_argument("title", nargs="*")
+    ses.set_defaults(fn=cmd_session)
+    se = sub.add_parser("settings", help="speed mode and subagent use (show, or change with the flags)")
+    se.add_argument("--speed", choices=list(SPEEDS), help="fast: many subagents | normal: one worker, none | auto")
+    se.add_argument("--worker", choices=WORKER_IDS, help="change one worker's values")
+    se.add_argument("--subagents", choices=SUBAGENT_MODES)
+    se.add_argument("--max-subagents", type=int)
+    se.add_argument("--parallel", type=int, help="tribaton jobs this worker may run at once")
+    se.set_defaults(fn=cmd_settings)
     sub.add_parser("reset", help="clear worker cooldowns").set_defaults(fn=cmd_reset)
     n = sub.add_parser("note", help="write a line to the live feed")
     n.add_argument("text")

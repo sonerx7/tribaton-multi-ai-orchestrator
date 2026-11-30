@@ -42,6 +42,15 @@ Never put a key, a `.env` value or personal data in a brief. Two running jobs ne
 
 ## 4. Run it
 
+Once per chat, before the first job, name your session so the user can tell your chat apart from their other
+editor windows and chats in the watch tower: `tribaton session "<short topic of this chat>"`.
+The session id is detected (Claude Code's session id, else the editor window and folder); set `TRIBATON_SESSION`
+to override it.
+
+Speed and subagents come from `tribaton settings` (also editable in the window): `normal` = each worker works
+alone, `fast` = workers split jobs with their own subagents and run more jobs at once, `auto` = each worker decides.
+Do not override the user's choice; read it with `tribaton settings` when the plan depends on it.
+
 ```
 tribaton run <name> --tier <light|medium|heavy> [--kind K] --brief <file> [--minutes 5-30] [--workdir DIR] [--after ID]
 ```
