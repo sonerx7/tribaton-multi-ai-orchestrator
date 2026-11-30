@@ -1,25 +1,67 @@
 {
-  "_doc": "Which worker takes a job. Each tier lists candidates in order; the first available one runs, the next takes over when it cannot start (no quota, not signed in). 'kind' moves its preferred worker to the front. Edit freely; 'tribaton pick' shows the result.",
-  "lead": { "name": "claude", "model": "opus" },
-  "enabled": { "claude": true, "codex": true, "gemini": true },
+  "_doc": "Which worker takes a job. Each tier lists candidates in order; the first available one runs, the next takes over when it cannot start (no quota, not signed in). 'kind' moves its preferred worker to the front. Edit freely; 'tribaton pick' shows the result. lean_workers: start workers without the user's instructions, plugins, hooks and MCP servers (far fewer tokens, no plugin clashes). auto_route: a model that fails most of its last runs (5+) moves to the back of its tier.",
+  "lead": {
+    "name": "claude",
+    "model": "opus"
+  },
+  "enabled": {
+    "claude": true,
+    "codex": true,
+    "gemini": true
+  },
   "cooldown_minutes": 30,
   "default_minutes": 20,
   "max_minutes": 60,
+  "lean_workers": true,
+  "auto_route": true,
   "tiers": {
     "light": [
-      { "worker": "gemini", "via": "agy", "model": "flash-medium$|flash" },
-      { "worker": "gemini", "via": "cli", "model": "" },
-      { "worker": "claude", "model": "haiku" }
+      {
+        "worker": "gemini",
+        "via": "agy",
+        "model": "flash-medium$|flash"
+      },
+      {
+        "worker": "gemini",
+        "via": "cli",
+        "model": ""
+      },
+      {
+        "worker": "claude",
+        "model": "haiku"
+      }
     ],
     "medium": [
-      { "worker": "gemini", "via": "agy", "model": "hydrogen-high$|hydrogen|flash-high$" },
-      { "worker": "codex", "model": "gpt-6.2-sol", "effort": "medium" },
-      { "worker": "claude", "model": "sonnet" }
+      {
+        "worker": "gemini",
+        "via": "agy",
+        "model": "hydrogen-high$|hydrogen|flash-high$"
+      },
+      {
+        "worker": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "medium"
+      },
+      {
+        "worker": "claude",
+        "model": "sonnet"
+      }
     ],
     "heavy": [
-      { "worker": "codex", "model": "gpt-6.2-sol", "effort": "high" },
-      { "worker": "gemini", "via": "agy", "model": "neon-high$|neon|hydrogen-xhigh$|hydrogen-high$" },
-      { "worker": "claude", "model": "opus" }
+      {
+        "worker": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      {
+        "worker": "gemini",
+        "via": "agy",
+        "model": "neon-high$|neon|hydrogen-xhigh$|hydrogen-high$"
+      },
+      {
+        "worker": "claude",
+        "model": "opus"
+      }
     ]
   },
   "kinds": {

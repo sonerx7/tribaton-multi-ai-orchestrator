@@ -120,6 +120,20 @@ class E2E(unittest.TestCase):
         p2.wait(timeout=30)
 
 
+    def test_worker_cannot_start_jobs(self):
+        env = dict(self.env, TRIBATON_WORKER="job-1")
+        p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("workers do the job themselves", p.stdout + p.stderr)
+
+    def test_lean_claude_worker_flags(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("echo"))
+        self.run_cli("run", "lean", "--tier", "light", "--worker", "claude", "--text", "Goal: x", "--id", "t-lean",
+                     "--workdir", str(self.work), env=env)
+        out = (self.home / "jobs" / "t-lean" / "out.txt").read_text(encoding="utf-8")
+        self.assertIn("--safe-mode", out)
+        self.assertIn("Read,Edit,Write,Bash,Grep,Glob", out)
+
     def test_dependency_started_before_its_parent_exists(self):
         env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("claude_ok"), TRIBATON_SESSION="chat-42")
         args = ("--tier", "light", "--worker", "claude", "--text", "Goal: x", "--workdir", str(self.work))

@@ -7,11 +7,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CARDS = {
   "feature-watch": dict(
     kick="Watch", title="See every AI<br>at work, live",
-    text="One panel per AI: what it runs, how far along, and what it returned.",
-    shot="watch.png", crop=(930, 115, 1392, 450), scale=2.0, win=(600, 98), bar="tribaton · Watch",
-    marks=[((1098, 134, 1374, 154), "Out of quota: switched off"),
-           ((956, 298, 1200, 338), "Model, time and tokens used"),
-           ((958, 397, 1254, 427), "Accept, reject, or retry elsewhere")]),
+    text="One panel per AI: what it runs, how far along, and every step it takes.",
+    shot="watch.png", crop=(14, 118, 466, 462), scale=2.0, win=(600, 98), bar="tribaton · Watch",
+    marks=[((30, 165, 452, 232), "Job, model, time against its limit"),
+           ((30, 245, 452, 414), "The AI's live output, step by step"),
+           ((26, 424, 76, 450), "Stop it any time")]),
   "feature-tree": dict(
     kick="Tree", title="Every job's<br>family tree",
     text="Each chat gets a column. Follow retries, races and order at a glance.",
@@ -45,7 +45,7 @@ def card(name, c):
 <div class="abs win" style="left:{wx}px;top:{wy}px;width:{w:.0f}px;height:{h+34:.0f}px">
  <div class="bar"><i></i><i></i><i></i><b>{c["bar"]}</b></div>
  <div class="crop" style="width:{w:.0f}px;height:{h:.0f}px"><img src="../../screenshots/{c["shot"]}"
-  style="left:{-x0*s:.0f}px;top:{-y0*s:.0f}px;transform:scale({s})"></div></div>
+  style="width:1400px;left:{-x0*s:.0f}px;top:{-y0*s:.0f}px;transform:scale({s})"></div></div>
 {"".join(rings)}
 </div></body></html>'''
 

@@ -50,6 +50,10 @@ flowchart LR
 
 - **Weight-based routing** - `light` / `medium` / `heavy` tiers, `--kind code|research|docs|review|...` moves the best
   fit to the front. Gemini models are matched against what your account really lists; no model name is ever invented.
+- **Lean workers** - workers start without your global instructions, plugins, hooks and MCP servers, with only
+  the tools a job needs: about 87% fewer input tokens for Claude and 77% for Codex on a small job (measured), and no
+  clash with whatever plugins you have installed. A worker can never start Tribaton jobs of its own.
+- **Self-tuning routing** - a model that fails most of its last 5+ runs moves to the back of its tier by itself.
 - **Quota fallback** - a worker that answers `429`, `quota`, `rate limit` or `not logged in` cools down for 30 minutes
   and the next candidate takes the job, without the lead doing anything.
 - **Hard limits** - every job is killed with its whole process tree 90 s after its time limit.
@@ -267,13 +271,15 @@ With sample data: open `ui/index.html?demo=1` in a browser.
 - Turn an AI off: `"enabled": {"codex": false}`.
 - `tribaton stats` reads your history and suggests moving an unreliable model down or a reliable one up.
 
-Measured on the author's machine (2026-11-30, the same small job, `light` tier):
+Measured on the author's machine (2026-11-30, one tiny "say ok" prompt, Haiku / Sol low):
 
-| Worker | Model | Time | Tokens |
+| Worker | Full profile | Lean profile (default) | Saved |
 | --- | --- | --- | --- |
-| Gemini (agy) | gemini-3.8-flash-medium | 15 s | 19.8k |
-| Claude | haiku | 8-10 s | 120k (mostly cache reads of the user's global instructions and plugins) |
-| Codex | default (gpt-6.2-sol) | 74 s | 27.8k |
+| Claude (`--safe-mode --tools ...`) | 62.9k input tokens | 8.3k | 87% |
+| Codex (`--ignore-user-config`, no AGENTS.md) | 23.4k tokens | 5.4k | 77% |
+
+Real small jobs through Tribaton (write a file, verify it): Claude 120k -> 27.7k tokens, Codex 27.8k tokens / 74 s
+-> 20.3k / 12 s. Antigravity has no lean switch yet. Turn lean mode off with `"lean_workers": false`.
 
 ## 8. Safety
 

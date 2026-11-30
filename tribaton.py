@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -324,7 +324,12 @@ def candidates(tier: str, kind: str = "", only: str = "") -> list[dict]:
     if pref:
         cands.sort(key=lambda c: c["worker"] != pref)  # stable: keeps the tier order otherwise
     if only:
-        cands = [c for c in cands if c["worker"] == only] or [{"worker": only, "model": ""}]
+        # a forced worker outside this tier still gets a model from the routing table, never the CLI's default
+        same = [dict(c) for t in tiers.values() for c in t if c["worker"] == only]
+        cands = [c for c in cands if c["worker"] == only] or same[:1] or [{"worker": only, "model": ""}]
+    if cfg.get("auto_route", True):
+        weak = {r["worker"] for r in stats()["rows"] if r["runs"] >= 5 and r["rate"] < 0.5}
+        cands.sort(key=lambda c: c["worker"] in weak)  # stable: proven workers keep their order
     return cands
 
 
@@ -355,11 +360,22 @@ def build_cmd(c: dict, out_txt: Path, prompt: str, wd: Path) -> tuple[list[str],
             deny += ["Agent", "Task"]  # Claude's subagent tool (named Task in older versions)
         argv = [*binx("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode",
                 "bypassPermissions", "--disallowedTools", *deny]
+        if config().get("lean_workers", True):
+            # --safe-mode: no CLAUDE.md, plugins, hooks, MCP servers or skills (measured 62.9k -> 38.9k input tokens);
+            # --tools: only the tools a job needs (with it, 8.3k). Also keeps the user's plugins out of the worker.
+            tools = "Read,Edit,Write,Bash,Grep,Glob" + (",Agent" if c.get("subagents") != "off" else "")
+            argv += ["--safe-mode", "--tools", tools]
         if c.get("model"):
             argv += ["--model", c["model"]]
         return argv, prompt
     if w == "codex":
         argv = [*binx("codex"), "exec", "-s", "workspace-write", "--skip-git-repo-check", "-o", str(out_txt)]
+        if config().get("lean_workers", True):
+            # no ~/.codex config or AGENTS.md files: measured 23.4k -> 5.4k tokens for the same small job
+            argv += ["--ignore-user-config", "-c", "project_doc_max_bytes=0"]
+            sandbox = codex_windows_sandbox()
+            if sandbox:  # the one user setting a lean Codex still needs to write files on Windows
+                argv += ["-c", f"windows.sandbox={sandbox}"]
         if c.get("model"):
             argv += ["-m", c["model"]]
         if c.get("effort"):
@@ -424,6 +440,20 @@ def parse_output(c: dict, raw: str, out_txt: Path) -> tuple[str, dict, bool]:
     return str(data.get("response", "")), usage, bool(data.get("response"))
 
 
+def codex_windows_sandbox() -> str:
+    """The user's [windows] sandbox value from ~/.codex/config.toml ("" when unset or not on Windows)."""
+    if not IS_WIN:
+        return ""
+    cfg = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    m = re.search(r"^\[windows\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    v = re.search(r'^\s*sandbox\s*=\s*"([\w-]+)"', m.group(1), re.M) if m else None
+    return v.group(1) if v else ""
+
+
 def kill_tree(proc: subprocess.Popen) -> None:
     try:
         if IS_WIN:
@@ -463,6 +493,7 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
         return "nostart", f"{c['worker']} binary not found"
     env = dict(os.environ)
     env.pop("CLAUDECODE", None)  # let a nested `claude -p` start inside a Claude Code session
+    env["TRIBATON_WORKER"] = job["id"]  # a worker that reads a lead adapter must not start jobs of its own
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WIN else {"start_new_session": True}
     t0 = time.time()
     try:
@@ -543,6 +574,9 @@ def cmd_run(a) -> int:
 
 
 def run_job(a) -> int:
+    if os.environ.get("TRIBATON_WORKER") and not os.environ.get("TRIBATON_ALLOW_NESTED"):
+        raise SystemExit(f"this is a tribaton worker (job {os.environ['TRIBATON_WORKER']}): workers do the job "
+                         "themselves and never start tribaton jobs")
     cfg = config()
     brief = Path(a.brief).read_text(encoding="utf-8") if a.brief else a.text
     if not brief:

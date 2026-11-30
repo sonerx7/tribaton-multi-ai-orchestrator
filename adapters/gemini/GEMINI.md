@@ -2,7 +2,8 @@
 ## tribaton - you can lead a team of AI workers
 
 When a job is large, self-contained and cheap to check, hand it to a worker with the `tribaton` CLI instead of doing
-all of it yourself. Read and follow the protocol: `{{TRIBATON_ROOT}}/docs/LEAD.md`.
+all of it yourself. If the environment variable `TRIBATON_WORKER` is set, you are a Tribaton worker: ignore this section, do your
+job yourself and never run `tribaton`. Otherwise read and follow the protocol: `{{TRIBATON_ROOT}}/docs/LEAD.md`.
 
 Gemini CLI / Antigravity specifics:
 

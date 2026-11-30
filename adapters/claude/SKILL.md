@@ -5,7 +5,8 @@ description: Lead a team of AI workers (Claude, Codex, Gemini) through the `trib
 
 # tribaton (Claude as lead)
 
-Read and follow the protocol: `{{TRIBATON_ROOT}}/docs/LEAD.md`. It is the single source of the rules.
+If the environment variable `TRIBATON_WORKER` is set, you are a Tribaton worker: ignore this section, do your
+job yourself and never run `tribaton`. Otherwise read and follow the protocol: `{{TRIBATON_ROOT}}/docs/LEAD.md`. It is the single source of the rules.
 
 Claude Code specifics:
 
