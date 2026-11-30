@@ -168,6 +168,16 @@ class E2E(unittest.TestCase):
         self.assertTrue(running.exists())
         self.assertTrue((self.home / "ledger.tsv").read_text(encoding="utf-8").strip())  # stats survive
 
+    def test_mid_job_quota_hands_the_rest_to_the_next_ai(self):
+        env = dict(self.env, TRIBATON_BIN_AGY=fake("agy_ok"), TRIBATON_BIN_CLAUDE=fake("mid_quota"))
+        p = self.run_cli("run", "half", "--tier", "light", "--kind", "review", "--text", "Goal: x", "--id", "t-half",
+                         "--workdir", str(self.work), env=env)
+        job = self.job("t-half")
+        self.assertEqual([(h["worker"], h["outcome"]) for h in job["hops"]], [("claude", "no quota"), ("gemini", "done")],
+                         p.stdout)
+        self.assertEqual(job["handoffs"], 1)
+        self.assertTrue(json.loads((self.home / "workers.json").read_text())["claude"]["cooldown_until"])
+
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
         p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)

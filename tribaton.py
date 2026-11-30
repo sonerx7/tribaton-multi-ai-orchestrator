@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.0.0"
+VERSION = "2.2.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -329,8 +329,9 @@ def probe() -> dict:
                      "via": "cli"}
     cx = which("codex")
     if cx:
-        rc, txt = run_quick([cx, "login", "status"])
-        out["codex"] = {"available": rc == 0, "reason": "" if rc == 0 else "codex not signed in", "models": []}
+        rc, txt = run_quick([cx, "login", "status"], 90)  # a cold start of the Codex binary can take a while
+        signed = rc == 0 or ("timed out" in txt.lower() and any(p.exists() for p in auth_files("codex")))
+        out["codex"] = {"available": signed, "reason": "" if signed else "codex not signed in", "models": []}
     else:
         out["codex"] = {"available": False, "reason": "codex CLI not found", "models": []}
     gm = {"available": False, "reason": "neither agy nor gemini CLI found", "models": [], "via": ""}
@@ -361,12 +362,74 @@ def probe() -> dict:
     return out
 
 
+def auth_files(wid: str) -> list:
+    """Files each CLI rewrites when you sign in or switch accounts. Only their times are read, never their content."""
+    h = Path.home()
+    paths = {"claude": [h / ".claude" / ".credentials.json", h / ".claude.json"],
+             "codex": [Path(os.environ.get("CODEX_HOME") or h / ".codex") / "auth.json"],
+             "gemini": [h / ".gemini" / "oauth_creds.json", h / ".gemini" / "google_accounts.json"]}[wid]
+    if wid == "gemini":  # Antigravity keeps its sign-in in its own folder
+        for d in (h / ".gemini" / "antigravity-cli", h / ".gemini" / "antigravity"):
+            if d.is_dir():
+                paths += [p for p in d.iterdir() if p.is_file() and p.suffix in (".json", ".db", "")][:20]
+    return paths
+
+
+def auth_stamp(wid: str) -> float:
+    stamps = []
+    for p in auth_files(wid):
+        try:
+            stamps.append(p.stat().st_mtime)
+        except OSError:
+            pass
+    return max(stamps, default=0.0)
+
+
+def wake_rested(data: dict) -> dict:
+    """A resting worker comes back by itself when its account changed (you signed in again or switched accounts)."""
+    woke = []
+    for wid, w in data.items():
+        if isinstance(w, dict) and cooling(w) and w.get("cooldown_auth") is not None \
+                and auth_stamp(wid) > float(w["cooldown_auth"]) + 1:
+            w.update(cooldown_until=None, reason="")
+            woke.append(wid)
+    if woke:
+        with file_lock(WORKERS):
+            fresh = load_json(WORKERS, {})
+            for wid in woke:
+                fresh.setdefault(wid, {}).update(cooldown_until=None, reason="")
+            save_json(WORKERS, fresh)
+        for wid in woke:
+            event("note", f"{LABELS[wid]} is signed in again (account changed): back in the team")
+    return data
+
+
+def reactivate(wid: str = "") -> list:
+    """Clear the rest of one worker (or all): 'I switched the account, use it again'."""
+    with file_lock(WORKERS):
+        data = load_json(WORKERS, {})
+        done = []
+        for k, w in data.items():
+            if isinstance(w, dict) and (not wid or k == wid):
+                w.update(cooldown_until=None, reason="" if w.get("available", True) else w.get("reason", ""))
+                done.append(k)
+        save_json(WORKERS, data)
+    for k in done:
+        event("note", f"{LABELS.get(k, k)} reactivated by you")
+    threading.Thread(target=probe, daemon=True).start()  # check sign-in again now (the CLIs may take a while)
+    return done
+
+
 def workers(max_age_min: int = 10) -> dict:
-    data = load_json(WORKERS, {})
+    data = wake_rested(load_json(WORKERS, {}))
     stamps = [w.get("checked") for w in data.values() if isinstance(w, dict)]
     fresh = stamps and all(stamps) and all(
         (dt.datetime.now() - dt.datetime.fromisoformat(s)).total_seconds() < max_age_min * 60 for s in stamps)
-    return data if fresh and len(data) == 3 else probe()
+    # an AI that was off because it was signed out is checked again as soon as its sign-in files change
+    resigned = any(isinstance(w, dict) and not w.get("available") and w.get("checked")
+                   and auth_stamp(wid) > dt.datetime.fromisoformat(w["checked"]).timestamp()
+                   for wid, w in data.items() if wid in WORKER_IDS)
+    return data if fresh and len(data) == 3 and not resigned else probe()
 
 
 def cooling(w: dict) -> bool:
@@ -400,6 +463,7 @@ def cool_down(wid: str, why: str, job: str = "") -> None:
         data = load_json(WORKERS, {})
         data.setdefault(wid, {})["cooldown_until"] = (dt.datetime.now() + dt.timedelta(minutes=mins)).isoformat(
             timespec="seconds")
+        data[wid]["cooldown_auth"] = auth_stamp(wid)  # a newer sign-in than this ends the rest early
         data[wid]["reason"] = why[:160]
         save_json(WORKERS, data)
     until = (dt.datetime.now() + dt.timedelta(minutes=mins)).strftime("%H:%M" if mins < 1440 else "%d %b %H:%M")
@@ -573,6 +637,36 @@ def parse_output(c: dict, raw: str, out_txt: Path) -> tuple[str, dict, bool]:
     return str(data.get("response", "")), usage, bool(data.get("response"))
 
 
+def track_helpers(job: dict, c: dict, lines: list) -> None:
+    """A Claude worker's subagents, from its stream: each started helper (what it does, its model) and when it ends.
+    Saved on the job so the window can list them under the worker; costs no tokens."""
+    helpers = job.setdefault("helpers", [])
+    changed = False
+    for raw_line in lines:
+        try:
+            d = json.loads(raw_line)
+        except Exception:
+            continue
+        for part in (d.get("message") or {}).get("content") or []:
+            if part.get("type") == "tool_use" and part.get("name") in ("Agent", "Task"):
+                inp = part.get("input") or {}
+                helpers.append({"id": part.get("id", ""), "text": str(inp.get("description") or "helper")[:80],
+                                "model": inp.get("model") or c.get("subagent_model") or "", "done": False,
+                                "started": now()})
+                changed = True
+            elif part.get("type") == "tool_result":
+                for h in helpers:
+                    if h["id"] and h["id"] == part.get("tool_use_id") and not h["done"]:
+                        h.update(done=True, ended=now())
+                        changed = True
+    if changed:
+        job["helpers"] = helpers[-20:]
+        try:
+            save_job(job)
+        except Exception:
+            pass
+
+
 def codex_windows_sandbox() -> str:
     """The user's [windows] sandbox value from ~/.codex/config.toml ("" when unset or not on Windows)."""
     if not IS_WIN:
@@ -655,14 +749,24 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
         job["summary"] = f"{c['worker']} could not be started: {exc}"[:500]
         return "failed", str(exc)
     raw_path = d / "raw.txt"
+    # earlier attempts of this job (another AI before a fallback) stay in raw.txt for the live view;
+    # this attempt's result is read only from what it wrote itself
+    raw_start = raw_path.stat().st_size if raw_path.exists() else 0
     try:  # whatever goes wrong below, the worker never outlives its runner
         job.update(pid=proc.pid)
         save_job(job)
         with raw_path.open("ab") as fh:  # stream the worker's output to disk so the window can show it live
             def pump():
                 reader = getattr(proc.stdout, "read1", proc.stdout.read)
+                tail = b""
                 for chunk in iter(lambda: reader(4096), b""):
                     fh.write(chunk)
+                    if c["worker"] == "claude" and (b'"Agent"' in tail + chunk or b'"Task"' in tail + chunk
+                                                    or b'"tool_result"' in tail + chunk):
+                        *lines, tail = (tail + chunk).split(b"\n")
+                        track_helpers(job, c, lines)
+                    else:
+                        tail = (tail + chunk).rsplit(b"\n", 1)[-1][-65536:]
                     fh.flush()
 
             def feed():
@@ -690,7 +794,9 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
     finally:
         if proc.poll() is None:
             kill_tree(proc)
-    raw = raw_path.read_text(encoding="utf-8", errors="replace")
+    with raw_path.open("rb") as fh:
+        fh.seek(raw_start)
+        raw = fh.read().decode("utf-8", errors="replace")
     if killed:
         job["summary"] = "stopped by the user" if (d / "stop").exists() else "killed: time limit reached"
         return "killed", raw
@@ -907,6 +1013,12 @@ def run_job(a) -> int:
             continue
         job.pop("waiting_for", None)
         cands = pick(a.tier, a.kind or "", a.worker or "", tried, a.effort or "")
+        if not cands and a.worker and not job.get("forced_fallback"):
+            # the AI the lead asked for is off or resting: keep the work moving on the next fitting AI
+            job["forced_fallback"] = True
+            event("fallback", f"{LABELS[a.worker]} is not available; the next fitting AI takes it", jid)
+            a.worker = ""
+            cands = pick(a.tier, a.kind or "", "", tried, a.effort or "")
         st = settings()["workers"]
         free = [c for c in cands if running_on(c["worker"], jid) < st[c["worker"]]["max_parallel"]]
         if cands and not free:  # every fitting worker is at its parallel limit: wait for a slot
@@ -952,6 +1064,25 @@ def run_job(a) -> int:
             continue
         hop["outcome"] = {"done": "done", "failed": "failed"}.get(status, "stopped" if (JOBS / jid / "stop").exists()
                                                                    else "time limit")
+        # Half-done work: the worker ran out of quota (or time) in the middle of the job. Hand it to the next AI
+        # with a note of what is already done, so nothing is redone and nothing is lost. At most 2 hand-overs.
+        why = why_failed(raw)
+        mid_quota = status == "failed" and QUOTA_RE.search(why)
+        if (mid_quota or hop["outcome"] == "time limit") and job.setdefault("handoffs", 0) < 2:
+            job["handoffs"] += 1
+            if mid_quota:
+                hop.update(outcome="no quota", note=why[:200])
+                cool_down(c["worker"], why, jid)
+            done_files = sorted(git_changes(wd) - before)[:40]
+            steps = [s for s in log_text(jid, 0)["text"].splitlines() if s][-12:]
+            prompt += (f"\n\n## Continue an unfinished job\n{LABELS[c['worker']]} started this job and stopped "
+                       f"({'out of quota' if mid_quota else 'time limit'}). Do not redo finished parts: check them "
+                       f"and continue.\nFiles it already changed: {', '.join(done_files) or 'none'}\n"
+                       f"Its last steps:\n" + "\n".join(f"- {s}" for s in steps))
+            event("fallback", f"{LABELS[c['worker']]} stopped mid-job ({'quota' if mid_quota else 'time limit'}); "
+                              f"handing the rest to the next AI with what is already done", jid)
+            save_job(job)
+            continue
         break
     head1 = git_head(wd)
     if head0 and head1 and head0 != head1:
@@ -1264,7 +1395,7 @@ def all_jobs(limit: int = 200) -> list[dict]:
 
 
 def state() -> dict:
-    ws = load_json(WORKERS, {}) or {}
+    ws = wake_rested(load_json(WORKERS, {}) or {})
     jobs = all_jobs()
     tok = {w: 0 for w in WORKER_IDS}
     for j in jobs:
@@ -1447,7 +1578,7 @@ def cmd_hook(a) -> int:
                     acts[-1]["n"] = acts[-1].get("n", 1) + 1
                 else:
                     acts.append({"t": t, "text": text[:140]})
-                row["activity"] = acts[-30:]
+                row["activity"] = acts[-200:]  # enough to scrub back through the chat
                 row.update(busy=True, doing=text[:140], doing_t=t)
             else:
                 return 0
@@ -1458,13 +1589,8 @@ def cmd_hook(a) -> int:
 
 
 def cmd_reset(a) -> int:
-    with file_lock(WORKERS):
-        data = load_json(WORKERS, {})
-        for w in data.values():
-            if isinstance(w, dict):
-                w["cooldown_until"] = None
-        save_json(WORKERS, data)
-    print("cooldowns cleared")
+    done = reactivate(getattr(a, "worker", "") or "")
+    print("reactivated: " + (", ".join(LABELS.get(w, w) for w in done) or "nothing to do"))
     return 0
 
 
@@ -1546,6 +1672,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(save_settings(body.get("speed"), body.get("worker"), **vals))
             except (ValueError, TypeError) as exc:
                 return self.reply({"error": str(exc)}, 400)
+        w = re.fullmatch(r"/api/worker/(claude|codex|gemini|all)/reactivate", self.path)
+        if w:  # "I switched the account": end the rest now
+            return self.reply({"ok": True, "reactivated": reactivate("" if w.group(1) == "all" else w.group(1))})
         m = re.fullmatch(r"/api/job/([\w-]+)/(stop|retry|verify)", self.path)
         if not m:
             return self.reply({"error": "unknown action"}, 404)
@@ -1837,7 +1966,9 @@ def main(argv=None) -> int:
     se.add_argument("--max-subagents", type=int)
     se.add_argument("--parallel", type=int, help="tribaton jobs this worker may run at once")
     se.set_defaults(fn=cmd_settings)
-    sub.add_parser("reset", help="clear worker cooldowns").set_defaults(fn=cmd_reset)
+    rs = sub.add_parser("reset", help="reactivate resting workers (after you switched accounts)")
+    rs.add_argument("--worker", choices=WORKER_IDS, help="only this one")
+    rs.set_defaults(fn=cmd_reset)
     cl = sub.add_parser("clean", help="delete finished history (running jobs and stats are kept)")
     cl.add_argument("--days", type=float, help="finished jobs and idle chats older than N days")
     cl.add_argument("--session", help="one chat and its finished jobs")

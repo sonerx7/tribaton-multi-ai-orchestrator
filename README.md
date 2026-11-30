@@ -22,9 +22,9 @@ small watch-tower window.
 
 ![Overview: what the lead and each AI are doing](docs/img/feature-watch.png)
 
-![Flow: who does what, and where it moved](docs/img/feature-tree.png)
+![Journeys: who does what, and where it moved](docs/img/feature-tree.png)
 
-![Timeline: every chat as a branch tree over time](docs/screenshots/timeline.png)
+![Journeys: every job as a connected process](docs/screenshots/timeline.png)
 
 ![Chats: every chat in one window](docs/img/feature-sessions.png)
 
@@ -74,6 +74,10 @@ flowchart LR
   the tools a job needs: about 87% fewer input tokens for Claude and 77% for Codex on a small job (measured), and no
   clash with whatever plugins you have installed. A worker can never start Tribaton jobs of its own.
 - **Self-tuning routing** - a model that fails most of its last 5+ runs moves to the back of its tier by itself.
+- **Account switch aware** - when you sign in again or switch accounts, a resting AI rejoins by itself (Tribaton
+  watches the CLI's sign-in files); `tribaton reset --worker codex` or the window's Reactivate button does it by hand.
+- **Half-done work is handed over** - an AI that runs out of quota or time in the middle of a job passes the rest to
+  the next AI with the files it already changed and its last steps, so nothing is redone or lost.
 - **Quota fallback** - a worker that answers `429`, `quota`, `rate limit` or `not logged in` cools down for 30 minutes
   and the next candidate takes the job, without the lead doing anything.
 - **Hard limits** - every job is killed with its whole process tree 90 s after its time limit.
@@ -259,9 +263,9 @@ tribaton ui --browser       # a normal browser tab
 tribaton ui --stop          # stop the background window server (jobs keep running)
 ```
 
-| Overview | Timeline | History |
+| Overview | Journeys | History |
 | --- | --- | --- |
-| ![overview](docs/screenshots/flow.png) | ![timeline](docs/screenshots/timeline.png) | ![history](docs/screenshots/history.png) |
+| ![overview](docs/screenshots/flow.png) | ![journeys](docs/screenshots/timeline.png) | ![history](docs/screenshots/history.png) |
 
 - **Overview** - the lead's story (what it works on, what it does now, where each job went) on a sliding line; worker cards below, a running job opens its live steps in place.
 - **Sessions bar** - one chip per lead chat (every editor window and chat that uses Tribaton): title, lead AI, app,

@@ -28,6 +28,11 @@ if mode == "busy_fail":  # a healthy worker whose work mentions "rate limit" and
                                                                      "text": "added retries for rate limit errors"}]}}))
     print("Error: 2 tests failed")
     sys.exit(1)
+if mode == "mid_quota":  # works for a while, then runs out of quota in the middle of the job
+    sys.stdin.read()
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "half of it is done"}]}}))
+    print(json.dumps({"type": "result", "is_error": True, "result": "Error 429: usage limit reached"}))
+    sys.exit(1)
 if mode == "echo":  # report the prompt and the argv it got, as a Claude result
     prompt = sys.stdin.read()
     report = prompt + " ARGV " + " ".join(sys.argv[2:])

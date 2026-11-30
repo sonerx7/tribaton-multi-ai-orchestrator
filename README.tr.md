@@ -132,7 +132,7 @@ tribaton ui --browser
 
 **Akış (Flow)** - Lider, üç AI ve aralarında yer değiştiren işler; bir işe tıklayınca baştan sona yolu açılır. İşlerin soy ağacı: bağımlılıklar, yeniden denemeler, race grupları, fallback zinciri ve değişen dosyalar.
 
-![Akış](docs/img/feature-tree.png)
+![Yolculuklar](docs/img/feature-tree.png)
 
 **Board** - Lead, her AI için bir şerit ve her iş bir düğüm olarak görünür. Düğmeye tıklayınca rapor, token ve deneme sayısı açılır.
 
