@@ -739,3 +739,15 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .gcanvas.moving{cursor:grabbing}
 .gnode.dragging,.ggroup.dragging{z-index:5;box-shadow:var(--shadow2),0 0 0 2px var(--run);transition:none}
 .gcanvas .gnode,.gcanvas .ggroup{cursor:grab}
+/* sidebar: project first, chat name second, compact status */
+.stx b{font-size:14px}
+.stx .scn{font-size:12px;color:var(--mute)}
+.stx .sdo{font-size:11.5px;color:var(--faint)}
+.sitem.busy .stx .sdo{color:var(--ink)}
+.sbad2{flex:none;min-width:18px;height:18px;border-radius:9px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 5px;background:rgba(120,120,128,.18);color:var(--mute)}
+.sbad2:empty{min-width:8px;width:8px;height:8px;padding:0;background:var(--ok)}
+.sbad2.run{background:color-mix(in srgb,var(--run) 22%,transparent);color:var(--run)}
+.sbad2.wait{background:color-mix(in srgb,var(--chk) 22%,transparent);color:var(--chk)}
+.sitem:hover .sbad2{display:none}
+.sproj{width:100%;text-align:left;border:0;background:none;color:var(--mute);font-size:11.5px;font-weight:600;letter-spacing:.03em;padding:10px 10px 4px;cursor:pointer}
+.sitem.busy .stx .scn{color:var(--mute)}

@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.4.6"
+VERSION = "2.5.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -233,12 +233,44 @@ def current_session() -> dict:
     return {"id": sid[:80], "lead": lead, "app": app}
 
 
+def project_name(cwd: str) -> str:
+    """The project a chat works in: the name of the folder the chat was opened in."""
+    try:
+        return Path(cwd).name
+    except (TypeError, ValueError):
+        return ""
+
+
+def chat_title(transcript: str) -> str:
+    """The chat's own name as the editor shows it: the last custom-title (renamed by the user) or ai-title line in the
+    Claude Code transcript. Only the file's tail is read, so a long chat costs the same."""
+    try:
+        p = Path(transcript)
+        with p.open("rb") as f:
+            f.seek(max(0, p.stat().st_size - 262144))
+            tail = f.read().decode("utf-8", errors="replace")
+    except (OSError, TypeError, ValueError):
+        return ""
+    found = {}
+    for line in tail.splitlines():
+        if '"custom-title"' in line or '"ai-title"' in line:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("customTitle"):
+                found["custom"] = d["customTitle"]
+            elif d.get("aiTitle"):
+                found["ai"] = d["aiTitle"]
+    return str(found.get("custom") or found.get("ai") or "")[:80]
+
+
 def name_session(title: str) -> dict:
     sess = current_session()
     with file_lock(SESSIONS):
         data = load_json(SESSIONS, {})
-        data[sess["id"]] = {"title": title[:80], "lead": sess["lead"], "app": sess["app"], "cwd": str(Path.cwd()),
-                            "named": now()}
+        data[sess["id"]] = {"title": title[:80], "title_src": "user", "lead": sess["lead"], "app": sess["app"],
+                            "cwd": str(Path.cwd()), "named": now()}
         save_json(SESSIONS, data)
     return {**sess, "title": title}
 
@@ -274,7 +306,8 @@ def sessions(jobs: list) -> list:
         # live activity of the lead itself, from the Claude Code hook (`tribaton hook`)
         for k in ("busy", "doing", "doing_t", "task", "task_t", "activity"):
             r[k] = n.get(k)
-        r["title"] = r.get("title") or n.get("title") or r.get("project", "")
+        r["project"] = n.get("project") or r.get("project", "")  # the repo the chat works in (from the hook)
+        r["title"] = n.get("title") or r.get("title") or r.get("project", "")  # the chat's own name first
         for stamp in (r["step_t"], r["doing_t"]):
             if stamp and stamp > (r.get("last") or ""):
                 r["last"] = stamp
@@ -1634,6 +1667,11 @@ def cmd_hook(a) -> int:
             row = data.setdefault(sid, {"title": "", "lead": "claude", "app": "VS Code" if os.environ.get("VSCODE_PID")
                                         else "terminal", "cwd": cwd, "named": now()})
             t = now()
+            row["project"] = project_name(cwd) or row.get("project", "")
+            if row.get("title_src") != "user":  # the chat's own name (as in the editor) beats the first prompt
+                ct = chat_title(str(d.get("transcript_path") or ""))
+                if ct:
+                    row.update(title=ct, title_src="chat")
             if name == "UserPromptSubmit":
                 # drop tagged context the editor adds (<ide_opened_file>...</ide_opened_file> etc.);
                 # keep the user's words
