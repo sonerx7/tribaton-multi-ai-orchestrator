@@ -36,7 +36,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.0.4"
+VERSION = "3.0.5"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -163,9 +163,10 @@ def config() -> dict:
 # Speed modes. "subagents": off = the worker does the job alone; auto = it decides; on = it should split the job.
 # "max_parallel": how many tribaton jobs one worker may run at the same time.
 SPEEDS = {
-    "normal": {"subagents": "off", "max_subagents": 0, "max_parallel": 1},
-    "auto": {"subagents": "auto", "max_subagents": 3, "max_parallel": 2},
-    "fast": {"subagents": "on", "max_subagents": 5, "max_parallel": 3},
+    # max_parallel: jobs one AI may run at once; the lead decides how much to hand out, Tribaton does not hold it back
+    "normal": {"subagents": "off", "max_subagents": 0, "max_parallel": 6},
+    "auto": {"subagents": "auto", "max_subagents": 3, "max_parallel": 8},
+    "fast": {"subagents": "on", "max_subagents": 5, "max_parallel": 12},
 }
 SUBAGENT_MODES = ("off", "auto", "on")
 
@@ -181,7 +182,7 @@ def settings() -> dict:
         w.update({k: v for k, v in (raw.get("workers", {}).get(wid) or {}).items() if k in w})
         w["subagents"] = w["subagents"] if w["subagents"] in SUBAGENT_MODES else "off"
         w["max_subagents"] = max(0, min(int(w["max_subagents"]), 16))
-        w["max_parallel"] = max(1, min(int(w["max_parallel"]), 8))
+        w["max_parallel"] = max(1, min(int(w["max_parallel"]), 20))  # up to 20 jobs at once per AI
         out["workers"][wid] = w
     return out
 

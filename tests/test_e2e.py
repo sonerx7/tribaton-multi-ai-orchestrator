@@ -101,7 +101,9 @@ class E2E(unittest.TestCase):
         self.assertEqual(self.job("t-f")["subagents"], "on")
 
     def test_parallel_limit_queues_second_job(self):
-        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("slow"))  # normal mode: one job per worker at a time
+        # a limit the user set by hand still holds: one job per worker at a time
+        self.run_cli("settings", "--worker", "claude", "--parallel", "1")
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("slow"))
         args = ("--tier", "light", "--worker", "claude", "--text", "Goal: x", "--workdir", str(self.work))
         p1 = self.run_cli("run", "a", *args, "--id", "t-a", env=env, wait=False)
         for _ in range(100):
@@ -209,6 +211,7 @@ class E2E(unittest.TestCase):
             t.load_json = orig
 
     def test_waits_for_busy_cheaper_ai_instead_of_claude(self):
+        self.run_cli("settings", "--worker", "gemini", "--parallel", "1")  # Gemini full after one job
         env = dict(self.env, TRIBATON_BIN_AGY=fake("slow"), TRIBATON_BIN_CLAUDE=fake("claude_ok"))
         p1 = self.run_cli("run", "g1", "--tier", "light", "--worker", "gemini", "--text", "Goal: x", "--id", "t-g1",
                           "--workdir", str(self.work), env=env, wait=False)

@@ -8,7 +8,7 @@ const TIER_LIMIT = { light: 300, medium: 900, heavy: 1800 }; // seconds; fallbac
 const MAX_LINES = 300, TRAY_MAX = 8;
 const TABS = ["flow", "timeline", "history", "settings"];
 const OLD_TAB = { overview: "flow", live: "flow", watch: "flow", tree: "flow", board: "history", stats: "history" };
-const PRESETS = { normal: { subagents: "off", max_subagents: 0, max_parallel: 1 }, auto: { subagents: "auto", max_subagents: 3, max_parallel: 2 }, fast: { subagents: "on", max_subagents: 5, max_parallel: 3 } };
+const PRESETS = { normal: { subagents: "off", max_subagents: 0, max_parallel: 6 }, auto: { subagents: "auto", max_subagents: 3, max_parallel: 8 }, fast: { subagents: "on", max_subagents: 5, max_parallel: 12 } };
 const NS = "http://www.w3.org/2000/svg";
 const S = { open: {}, evOpen: false, state: null, stats: null, tab: "flow", project: "", session: "", selected: null, demo: false, offline: false, tOff: 0,
   side: true, sideOpen: false, settings: null, saveMsg: {}, logs: {}, feeds: {}, reject: {}, prev: null, notif: false, sig: {},
@@ -1734,7 +1734,7 @@ function renderSettings() {
     const row = h("div", "wrow", null, [h("div", "wn", null, [avatar(wk.id, true), h("b", "", wk.label || wk.id)]),
       h("div", "fld", null, [h("span", "lbl", T("subagents")), seg]),
       h("div", "fld", null, [h("span", "lbl", T("maxSub")), stepper(cfg.max_subagents, 0, 16, v => { cfg.max_subagents = v; }, cfg.subagents === "off")]),
-      h("div", "fld", null, [h("span", "lbl", T("maxPar")), stepper(cfg.max_parallel, 1, 8, v => { cfg.max_parallel = v; }, false)]),
+      h("div", "fld", null, [h("span", "lbl", T("maxPar")), stepper(cfg.max_parallel, 1, 20, v => { cfg.max_parallel = v; }, false)]),
       h("div", "fld react", null, [h("span", "lbl", T("account")), btn("btn subtle", T("reactivate"), () => reactivate(wk.id), T("reactD")), h("span", "mut", T("reactD"))])]);
     const m = S.saveMsg[wk.id]; if (m) row.appendChild(h("span", "save" + (m.ok ? " ok" : " err"), m.t));
     if (flagWarn) row.appendChild(flagWarn);
