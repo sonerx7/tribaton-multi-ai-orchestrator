@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.6.2"
+VERSION = "2.6.3"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -514,6 +514,18 @@ def cool_down(wid: str, why: str, job: str = "") -> None:
     reset = re.search(r"resets? in (?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", why, re.I)  # the CLI says when quota returns
     if reset and (reset.group(1) or reset.group(2)):
         mins = max(mins, int(reset.group(1) or 0) * 60 + int(reset.group(2) or 0))
+    # Codex says "try again at Dec 3rd, 2026 6:09 PM": rest until then instead of failing every 30 minutes
+    at = re.search(r"try again at (\w{3})\w* (\d{1,2})(?:st|nd|rd|th)?,? (\d{4}),? (\d{1,2}):(\d{2}) ?([AP]M)?", why,
+                   re.I)
+    if at:
+        try:
+            month = dt.datetime.strptime(at.group(1)[:3].title(), "%b").month
+            hour = int(at.group(4)) % 12 + (12 if (at.group(6) or "").upper() == "PM" else 0) \
+                if at.group(6) else int(at.group(4))
+            when = dt.datetime(int(at.group(3)), month, int(at.group(2)), hour, int(at.group(5)))
+            mins = max(mins, int((when - dt.datetime.now()).total_seconds() // 60) + 1)
+        except ValueError:
+            pass
     with file_lock(WORKERS):
         data = load_json(WORKERS, {})
         data.setdefault(wid, {})["cooldown_until"] = (dt.datetime.now() + dt.timedelta(minutes=mins)).isoformat(
@@ -1091,7 +1103,7 @@ def run_job(a) -> int:
     tried: set[str] = set()
     head0 = git_head(wd)
     before = git_changes(wd)
-    status = "failed"
+    status, raw = "failed", ""  # raw: the last worker output, for the failure reason
     while True:
         if (JOBS / jid / "stop").exists():
             status = "killed"
@@ -1200,6 +1212,9 @@ def run_job(a) -> int:
         job["warning"] = "git HEAD moved"
     # what this job changed: paths that became dirty during it (other jobs in the same folder may add noise)
     job["changed"] = sorted(git_changes(wd) - before)[:200]
+    if status in ("failed", "killed") and not plain(job.get("summary", "")).strip():
+        # the worker left no report (it stopped on an error): keep the reason so nobody sees an empty failure
+        job["summary"] = why_failed(raw) or f"{status} without a report"
     job.update(status=status, ended=now(), pid=None)
     save_job(job)
     t = job["tokens"]
