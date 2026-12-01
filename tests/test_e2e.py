@@ -187,6 +187,23 @@ class E2E(unittest.TestCase):
         self.assertEqual(self.job("t-r1")["status"], "failed")
         self.assertEqual(self.job("t-r2")["retry_of"], "t-r1")
 
+    def test_lead_subagent_is_redirected_only_when_it_should_be(self):
+        import tribaton as t
+        t.port_open = lambda port: True  # pretend `tribaton on`
+        t.load_json_orig = t.load_json
+        workers = {"gemini": {"available": True}, "codex": {"available": False}}
+        orig = t.load_json
+        t.load_json = lambda p, default: workers if p == t.WORKERS else orig(p, default)
+        try:
+            job = {"tool_input": {"description": "Refactor the router", "subagent_type": "general-purpose"}}
+            self.assertTrue(t.should_redirect(job))
+            self.assertFalse(t.should_redirect({"tool_input": {"description": "context: our plan"}}))
+            self.assertFalse(t.should_redirect({"tool_input": {"description": "x", "subagent_type": "Explore"}}))
+            workers["gemini"]["available"] = False  # no free worker AI: the lead keeps its helper
+            self.assertFalse(t.should_redirect(job))
+        finally:
+            t.load_json = orig
+
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
         p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)

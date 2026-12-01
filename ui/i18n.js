@@ -48,6 +48,8 @@ const I18N = {
     r_quota:"out of quota", r_noai:"no AI was free", r_time:"time limit", r_tests:"tests failed", triedAs:"tried again as {0}", notRetried:"not retried yet", triedAgain:"tried again", retryOfX:"retry of {0}",
     gReset:"Reset layout", gResetD:"Put every card back where Tribaton placed it",
     groupProj:"Group chats by project",
+    sortRecent:"Sort by recent activity", helpersRun:"{0} helpers", moreN:"+{0} more",
+    autoDel:"Auto-delegate to Gemini/Codex", autoDelD:"While Tribaton is on, a Claude lead's self-contained helper jobs go to the worker AIs instead of Claude subagents. Lookups and helpers that need the chat's context still run.", autoDelOn:"auto-delegate on",
     langBtn:"TR"
   },
   tr: {
@@ -97,6 +99,8 @@ const I18N = {
     r_quota:"kota bitti", r_noai:"boşta AI yoktu", r_time:"süre doldu", r_tests:"testler geçmedi", triedAs:"yeniden denendi: {0}", notRetried:"henüz yeniden denenmedi", triedAgain:"yeniden denendi", retryOfX:"{0} işinin tekrarı",
     gReset:"Yerleşimi sıfırla", gResetD:"Tüm kartları Tribaton'un koyduğu yere geri al",
     groupProj:"Sohbetleri projeye göre grupla",
+    sortRecent:"Son etkinliğe göre sırala", helpersRun:"{0} yardımcı", moreN:"+{0} daha",
+    autoDel:"Gemini/Codex'e otomatik devret", autoDelD:"Tribaton açıkken Claude liderin kendi başına yapılabilen yardımcı işleri Claude alt ajanları yerine işçi AI'lara gider. Arama ve sohbetin bağlamına ihtiyaç duyan yardımcılar yine çalışır.", autoDelOn:"otomatik devir açık",
     langBtn:"EN"
   }
 };

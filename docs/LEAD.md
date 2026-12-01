@@ -54,6 +54,11 @@ editor windows and chats in the watch tower: `tribaton session "<short topic of 
 The session id is detected (Claude Code's session id, else the editor window and folder); set `TRIBATON_SESSION`
 to override it.
 
+Auto-delegation: while Tribaton is on (and Gemini or Codex is free), starting a Claude subagent for a self-contained
+job is blocked with a note to use `tribaton run` instead. Read-only lookup agents (Explore, Plan) pass; a helper that
+truly needs this conversation's context passes when its description starts with `context:`. The user turns this off
+in Settings ("Auto-delegate").
+
 Show your own phase too, so the user sees your chat working even when you send no jobs:
 `tribaton step "<phase in a few words>"` once per phase change (planning, handing out wave 2, checking results,
 committing), never per tool call.

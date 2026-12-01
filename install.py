@@ -192,7 +192,7 @@ def check_global_rules(allow: set, dry: bool) -> list:
     return found
 
 
-HOOK_EVENTS = {"UserPromptSubmit": "", "Stop": "",
+HOOK_EVENTS = {"UserPromptSubmit": "", "Stop": "", "SubagentStop": "", "PreToolUse": "Agent|Task",
                "PostToolUse": "Edit|MultiEdit|Write|NotebookEdit|Bash|Agent|Task|WebFetch|WebSearch"}
 
 

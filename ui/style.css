@@ -751,3 +751,13 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .sitem:hover .sbad2{display:none}
 .sproj{width:100%;text-align:left;border:0;background:none;color:var(--mute);font-size:11.5px;font-weight:600;letter-spacing:.03em;padding:10px 10px 4px;cursor:pointer}
 .sitem.busy .stx .scn{color:var(--mute)}
+.snew{position:absolute;left:4px;top:8px;width:7px;height:7px;border-radius:50%;background:var(--run);box-shadow:0 0 0 2px var(--bg)}
+.leadhelpers{margin-top:8px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent);font-size:12.5px}
+.autodel{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 20px;margin-bottom:28px}
+.autodel b{font-size:15px;font-weight:600}
+.autodel p{margin:4px 0 0;color:var(--mute);font-size:13px;max-width:70ch}
+.switch{flex:none;width:44px;height:26px;border-radius:13px;border:0;background:rgba(120,120,128,.32);position:relative;cursor:pointer;transition:background .2s var(--ease)}
+.switch i{position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s var(--ease)}
+.switch.on{background:var(--ok)}
+.switch.on i{transform:translateX(18px)}
+.autochip{margin-left:8px;font-size:11px;font-weight:600;color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent);border-radius:99px;padding:1px 8px;vertical-align:middle}

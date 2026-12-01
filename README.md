@@ -88,6 +88,9 @@ flowchart LR
 - **Speed modes and subagents** - `normal` (each worker alone), `fast` (workers split jobs with their own subagents
   and run more jobs at once), `auto` (each worker decides); per-AI subagent mode, subagent cap and parallel-job cap,
   from the CLI or the window's Settings tab.
+- **Auto-delegation** - while Tribaton is on, a Claude lead that tries to start its own subagent for a
+  self-contained job is redirected to Gemini/Codex through `tribaton run` (a hook, no tokens). Lookups and helpers
+  that need the chat's context (`context:` in their description) still run. Switch: Settings > Auto-delegate.
 - **Watch the lead itself** - with Claude Code as the lead, three small hooks show its own work live (editing a
   file, running tests, starting a helper) next to the jobs it hands out. No AI tokens: the hooks are plain local
   commands that never write into the chat.

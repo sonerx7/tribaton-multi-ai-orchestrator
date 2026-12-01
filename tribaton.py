@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -168,7 +168,8 @@ def settings() -> dict:
     """Effective settings: the speed preset, then per-worker overrides from ~/.tribaton/settings.json."""
     raw = load_json(SETTINGS, {})
     speed = raw.get("speed") if raw.get("speed") in SPEEDS else "normal"
-    out = {"speed": speed, "workers": {}}
+    # auto_delegate: while Tribaton is on, the lead's self-contained Claude subagents are sent to Gemini/Codex
+    out = {"speed": speed, "workers": {}, "auto_delegate": bool(raw.get("auto_delegate", True))}
     for wid in WORKER_IDS:
         w = dict(SPEEDS[speed])
         w.update({k: v for k, v in (raw.get("workers", {}).get(wid) or {}).items() if k in w})
@@ -185,7 +186,8 @@ def save_settings(speed: str | None = None, worker: str | None = None, **values)
     if speed:
         if speed not in SPEEDS:
             raise ValueError(f"speed must be one of {', '.join(SPEEDS)}")
-        raw = {"speed": speed, "workers": {}}
+        raw = {"speed": speed, "workers": {}, **({"auto_delegate": raw["auto_delegate"]} if "auto_delegate" in raw
+                                                 else {})}
     if worker:
         if worker not in WORKER_IDS:
             raise ValueError("unknown worker")
@@ -304,7 +306,7 @@ def sessions(jobs: list) -> list:
         n = named.get(sid) or {}
         r["step"], r["step_t"], r["steps"] = n.get("step", ""), n.get("step_t"), n.get("steps", [])
         # live activity of the lead itself, from the Claude Code hook (`tribaton hook`)
-        for k in ("busy", "doing", "doing_t", "task", "task_t", "activity"):
+        for k in ("busy", "doing", "doing_t", "task", "task_t", "activity", "helpers"):
             r[k] = n.get(k)
         r["project"] = n.get("project") or r.get("project", "")  # the repo the chat works in (from the hook)
         r["title"] = n.get("title") or r.get("title") or r.get("project", "")  # the chat's own name first
@@ -1644,6 +1646,28 @@ def cmd_step(a) -> int:
     return 0
 
 
+LOOKUP_AGENTS = {"Explore", "Plan", "claude-code-guide", "statusline-setup", "web-fetch"}  # read-only, cheap
+
+
+def should_redirect(d: dict) -> bool:
+    """Redirect a lead's Claude subagent to Tribaton when: auto_delegate is on (routing.json, default on), the window
+    server runs (`tribaton on`), it is not a read-only lookup agent, and the lead did not mark it 'context:'."""
+    try:
+        inp = d.get("tool_input") or {}
+        if not settings()["auto_delegate"] or os.environ.get("TRIBATON_WORKER"):
+            return False
+        if str(inp.get("subagent_type") or "") in LOOKUP_AGENTS:
+            return False
+        if str(inp.get("description") or "").strip().lower().startswith("context:"):
+            return False
+        if not any(w.get("available") and not cooling(w) for k, w in load_json(WORKERS, {}).items()
+                   if k in ("codex", "gemini") and isinstance(w, dict)):
+            return False  # no Gemini or Codex free: let the lead use its own helper
+        return port_open(PORT)
+    except Exception:
+        return False  # never block the lead by mistake
+
+
 HOOK_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "Agent", "Task", "WebFetch", "WebSearch"}
 
 
@@ -1657,6 +1681,16 @@ def cmd_hook(a) -> int:
         d = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") or "{}")
         sid = str(d.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")[:80]
         name = d.get("hook_event_name", "")
+        if name == "PreToolUse" and d.get("tool_name") in ("Agent", "Task") and should_redirect(d):
+            # Auto-delegation: while Tribaton is on, a self-contained helper job goes to Gemini/Codex instead of
+            # a Claude subagent. Exit code 2 blocks the tool call and hands this text back to the lead.
+            sys.stderr.write(
+                "Tribaton is on: send this self-contained job to the worker AIs instead of a Claude subagent. "
+                "Write a brief file and run `tribaton run <name> --tier <light|medium|heavy> --brief <file>` in the "
+                "background (several at once is fine), then check each with `tribaton show <id>`. Only if the job "
+                "truly needs this conversation's context, start the subagent again with a description that begins "
+                "with 'context:'.\n")
+            return 2
         if not sid or sid in ignored():  # a chat removed from Tribaton is not tracked again
             return 0
         with file_lock(SESSIONS) as held:
@@ -1685,6 +1719,19 @@ def cmd_hook(a) -> int:
                 row.update(busy=True, task=prompt[:160], task_t=t, doing="Thinking about the request", doing_t=t)
             elif name == "Stop":
                 row.update(busy=False, doing="Waiting for you", doing_t=t)
+            elif name == "PreToolUse" and d.get("tool_name") in ("Agent", "Task"):
+                # the lead starts one of its own Claude helpers (not a Tribaton job): show it while it works
+                inp = d.get("tool_input") or {}
+                helpers = row.setdefault("helpers", [])
+                helpers.append({"text": str(inp.get("description") or "helper")[:80],
+                                "model": str(inp.get("model") or ""), "started": t, "done": False})
+                row["helpers"] = helpers[-30:]
+                row.update(busy=True, doing=f"Starting a helper: {helpers[-1]['text']}", doing_t=t)
+            elif name == "SubagentStop":
+                for h in row.get("helpers", []):  # the oldest helper still open is the one that ended
+                    if not h.get("done"):
+                        h.update(done=True, ended=t)
+                        break
             elif name == "PostToolUse" and d.get("tool_name") in HOOK_TOOLS:
                 text = tool_sentence(d.get("tool_name", ""), d.get("tool_input") or {})
                 if str(d.get("tool_input", {}).get("command", "")).lstrip().startswith(("tribaton", "python")) \
@@ -1788,6 +1835,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/settings":
             try:
                 body = self.body()
+                if "auto_delegate" in body:  # Settings switch: send the lead's helper jobs to Gemini/Codex
+                    with file_lock(SETTINGS):
+                        raw = load_json(SETTINGS, {})
+                        raw["auto_delegate"] = bool(body["auto_delegate"])
+                        save_json(SETTINGS, raw)
+                    if not (body.get("speed") or body.get("worker")):
+                        return self.reply(settings())
                 vals = {k: body.get(k) for k in ("subagents", "max_subagents", "max_parallel")}
                 return self.reply(save_settings(body.get("speed"), body.get("worker"), **vals))
             except (ValueError, TypeError) as exc:
