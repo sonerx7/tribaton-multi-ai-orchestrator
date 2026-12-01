@@ -51,6 +51,17 @@ const I18N = {
     sortRecent:"Sort by recent activity", helpersRun:"{0} helpers", moreN:"+{0} more",
     autoDel:"Auto-delegate to Gemini/Codex", autoDelD:"While Tribaton is on, a Claude lead's self-contained helper jobs go to the worker AIs instead of Claude subagents. Lookups and helpers that need the chat's context still run.", autoDelOn:"auto-delegate on",
     otherChat:"Working for another chat · {0}", otherChat0:"Working for another chat",
+    iso_applied:"Applied", iso_waiting:"Waiting for you", iso_conflict:"Conflict", iso_reverted:"Reverted", iso_nothing:"Nothing to apply", iso_discarded:"Discarded", iso_none:"No isolation",
+    isoNoneTip:"not a git repo: the worker edited your files directly",
+    isoConflictHint:"your files changed since; apply by hand",
+    apply:"Apply", applyRetry:"Apply retry", discard:"Discard", revert:"Revert",
+    confirmApplyT:"Apply these changes to your files?", confirmApplyOutside:"This job edited files outside its scope. Apply anyway?", confirmApplyConflict:"Your files changed since the job ran. Try applying anyway?", confirmRevertT:"Revert the applied changes?", confirmDiscardT:"Discard these changes? Your files stay as they are.",
+    appliedToast:"Changes applied.", revertedToast:"Changes reverted.", discardedToast:"Changes discarded.", actionFail:"Could not complete: {0}",
+    checkPassed:"check passed: {0}", checkFailed:"check failed: {0}", fixedOnRetry:"fixed on retry", checkTail:"Check output",
+    outsideEditsWarn:"edited outside its scope: {0} - not applied automatically",
+    readonlyWroteWarn:"a read-only job wrote files - not applied",
+    claudeBudget:"Claude worker budget: {0} / {1} today",
+    missingFlagsWarn:"This CLI version lacks: {0}. Tribaton runs it without; update the CLI.",
     langBtn:"TR"
   },
   tr: {
@@ -103,6 +114,17 @@ const I18N = {
     sortRecent:"Son etkinliğe göre sırala", helpersRun:"{0} yardımcı", moreN:"+{0} daha",
     autoDel:"Gemini/Codex'e otomatik devret", autoDelD:"Tribaton açıkken Claude liderin kendi başına yapılabilen yardımcı işleri Claude alt ajanları yerine işçi AI'lara gider. Arama ve sohbetin bağlamına ihtiyaç duyan yardımcılar yine çalışır.", autoDelOn:"otomatik devir açık",
     otherChat:"Başka bir sohbette çalışıyor · {0}", otherChat0:"Başka bir sohbette çalışıyor",
+    iso_applied:"Uygulandı", iso_waiting:"Onayını bekliyor", iso_conflict:"Çakışma", iso_reverted:"Geri alındı", iso_nothing:"Uygulanacak değişiklik yok", iso_discarded:"Vazgeçildi", iso_none:"Yalıtım yok",
+    isoNoneTip:"git deposu değil: işçi dosyalarını doğrudan düzenledi",
+    isoConflictHint:"dosyaların o zamandan beri değişti; elle uygula",
+    apply:"Uygula", applyRetry:"Yeniden uygula", discard:"Vazgeç", revert:"Geri al",
+    confirmApplyT:"Değişiklikler dosyalarına uygulansın mı?", confirmApplyOutside:"Bu iş kapsamı dışındaki dosyaları da düzenledi. Yine de uygulansın mı?", confirmApplyConflict:"İş çalıştığından beri dosyaların değişti. Yine de uygulanması denensin mi?", confirmRevertT:"Uygulanan değişiklikler geri alınsın mı?", confirmDiscardT:"Bu değişikliklerden vazgeçilsin mi? Dosyaların olduğu gibi kalır.",
+    appliedToast:"Değişiklikler uygulandı.", revertedToast:"Değişiklikler geri alındı.", discardedToast:"Değişikliklerden vazgeçildi.", actionFail:"Tamamlanamadı: {0}",
+    checkPassed:"kontrol geçti: {0}", checkFailed:"kontrol başarısız: {0}", fixedOnRetry:"tekrarda düzeldi", checkTail:"Kontrol çıktısı",
+    outsideEditsWarn:"kapsamı dışında düzenleme yaptı: {0} - otomatik uygulanmadı",
+    readonlyWroteWarn:"salt okunur bir iş dosyalara yazdı - uygulanmadı",
+    claudeBudget:"Claude işçi bütçesi: bugün {0} / {1}",
+    missingFlagsWarn:"Bu CLI sürümünde şunlar eksik: {0}. Tribaton bunlar olmadan çalıştırır; CLI'ı güncelleyin.",
     langBtn:"EN"
   }
 };

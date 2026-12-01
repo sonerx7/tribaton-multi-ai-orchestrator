@@ -356,6 +356,18 @@ class Api(unittest.TestCase):
         self.assertTrue(self.post("/api/job/t-api/verify", {"ok": True, "note": "looks right"})["ok"])
         self.assertEqual(self.t.load_job("t-api")["status"], "verified")
 
+    def test_apply_and_revert_need_an_isolated_patch(self):
+        for act in ("apply", "revert"):
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self.post(f"/api/job/t-api/{act}", {})
+            self.assertEqual(cm.exception.code, 409)
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self.post(f"/api/job/t-api/{act}", {}, header=False)
+            self.assertEqual(cm.exception.code, 403)
+        s = json.loads(self.get("/api/state"))
+        self.assertEqual(set(s["totals"]["claude_budget"]), {"used", "limit"})
+        self.assertIn("missing_flags", s["workers"][0])
+
     def test_foreign_host_header_is_refused(self):  # DNS rebinding: a page on evil.example pointed at 127.0.0.1
         for method, data in (("GET", None), ("POST", b"{}")):
             req = urllib.request.Request(self.base + "/api/state", data=data, method=method,

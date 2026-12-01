@@ -30,8 +30,11 @@ raise it for a short but hard job instead of jumping a whole tier. Each tier has
 
 `--kind` moves a worker to the front: `code`/`test` -> Codex, `research`/`docs`/`bulk` -> Gemini,
 `review`/`design` -> Claude. `--worker` forces one. `tribaton pick --tier T --kind K` shows the choice without running.
-Claude as a worker spends the same quota as a Claude lead, so it is the last fallback, never the default.
-The table lives in `config/routing.json` (or `~/.tribaton/routing.json`); change it there, not here.
+Claude workers share quota with a Claude lead. `claude_daily_tokens` caps worker selection at 2,000,000 recorded
+Claude worker tokens per day by default (0 = no cap). At the cap jobs wait for Gemini or Codex, then fail with
+"Claude worker budget for today used up". `tribaton status` shows usage and
+the limit. `tribaton doctor` reports missing CLI flags. The routing table lives in `config/routing.json`. Set
+personal overrides in `~/.tribaton/routing.json`.
 
 ## 3. The brief (at most ~40 lines, in a temp file)
 
@@ -40,12 +43,13 @@ Goal: <one sentence, the result wanted>
 Read: <exact files or folders>
 Edit: <the only files or folders the worker may change; "none" for a read-only job>
 Do not: <what to skip>
-Done when: <a command the worker runs and its expected result>
+Done when: `<one check command>` <expected result>
 Report: <what the final message must hold>
 ```
 
-Never put a key, a `.env` value or personal data in a brief. Tribaton reads the `Edit` line as a file lock: a job
-whose paths overlap a running job in the same folder waits for it, so write real paths there (or `none`).
+Never put a key, a `.env` value or personal data in a brief. Write real paths on the `Edit` line or use `none` for
+read-only work. Jobs with overlapping paths in the same folder wait for one another. Edits outside the listed
+paths and writes from read-only jobs block automatic application.
 
 ## 4. Run it
 
@@ -72,7 +76,8 @@ tribaton run <name> --tier <light|medium|heavy> [--kind K] --brief <file> [--min
 ```
 
 - Start it in the background (your tool's background option), one call per job; several may run at once.
-- It blocks until the worker ends and prints one JSON line: `id`, `status`, `worker`, `model`, `seconds`, `tokens`, `out`.
+- It blocks until the worker ends and prints one JSON line: `id`, `status`, `worker`, `model`, `seconds`, `tokens`, `out`,
+  `check` (true/false/null) and `patch` (the isolated job's state: applied, waiting, conflict, nothing to apply).
 - No quota or not signed in: tribaton cools that worker down 30 min and the next candidate takes the job by itself.
   `status: failed` with "no worker available" means all three are out: do the job yourself and say so.
 - Jobs started detached (`tribaton retry`, `tribaton race`, or a run you backgrounded yourself) do not notify you
@@ -80,18 +85,35 @@ tribaton run <name> --tier <light|medium|heavy> [--kind K] --brief <file> [--min
   it prints one line per job when all have ended.
 - The limit is hard: the worker is killed 90 s after `--minutes`. Split a job that needs more than 30.
 - While it runs, do other work. Check files on disk, not transcripts. Tell the user one line at start and end.
+- `--after <id>` waits for an isolated parent's changes to be applied. A parent with an empty patch releases its
+  children when it finishes. Apply a waiting parent to let its children proceed. A failed or rejected parent
+  fails its children. A child waiting on an unapplied parent says so in the feed (`waiting for the lead to apply`):
+  apply the parent or stop the child.
 
 ## 5. Check, then accept
 
-A worker's report is a claim. Before using it:
+Git jobs run in a detached worktree by default. The worker starts from a snapshot of tracked changes and copies
+of untracked, non-ignored files. Outside Git, workers run in the original directory. Set `isolate` to `false` to
+use the original directory for all jobs.
 
-1. `tribaton show <id>` - the result in a few lines (status, which AIs, changed files, report). Use `--json`
-   only when you need the full record; every line you read costs your own tokens.
-2. Run the `Done when` check yourself, read the diff of the `Edit` paths, confirm nothing else changed.
-3. `tribaton verify <id> --cmd "<check>"` (exit 0 = verified) or `--accept` / `--reject "<why>"`.
+After a successful worker run, Tribaton runs the first backticked command on the `Done when:` line in the
+worker's directory, with a 10-minute timeout. A failed check blocks automatic application. With `fix_on_fail`
+enabled, Tribaton hands the check output to the next worker in the same directory, within the handoff limit.
 
-First failure: fix the brief and run once more, or `tribaton retry <id> --up` to run it one tier heavier. Second failure on the same job: stop sending it,
-do it yourself, tell the user.
+1. `tribaton show <id>` shows the result and check outcome. Use `--json` for the full record.
+2. `tribaton diff <id>` shows the patch stat and a preview. Inspect the changes and run any additional checks.
+3. Successful jobs apply automatically when the check passes or no check is specified and edits stay within
+   scope. Set `apply` to `"manual"` to review every patch before applying it.
+4. `tribaton apply <id>` applies a waiting patch. `tribaton verify <id> --accept` also applies it and records the
+   verdict. A conflict leaves the original changes intact and keeps the patch for review.
+5. `tribaton revert <id>` reverses an applied patch when it can do so cleanly.
+   `tribaton verify <id> --reject "<why>"` also reverses an applied patch and records the verdict.
+   `tribaton verify <id> --cmd "<check>"` runs a lead-supplied check in your folder and records its result; on a
+   waiting patch, apply it first.
+
+Tribaton keeps `jobs/<id>/changes.patch` under its state directory after removing a worktree. If your own
+review finds a problem, fix the brief and try once more, or use `tribaton retry <id> --up` to try a heavier
+tier. If the retry fails, do the work yourself and tell the user.
 
 ## 6. Hard rules
 

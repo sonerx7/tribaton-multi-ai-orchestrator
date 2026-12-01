@@ -126,19 +126,37 @@ const Demo = {
       j("f2", "summarize-logs", "s1", "medium", "codex", "gpt-sol-medium", "verified", 1100, 120, "Summarised 6 log files into one page.", { changed: ["logs/summary.md"] }),
       j("f3", "lint-pass", "s2", "light", "gemini", "gemini-3.8-flash", "rejected", 1500, 30, "Changed files it was not asked to touch.", { verify_note: "Sent back: touched unrelated files." }),
       j("f4", "bench-core", "s2", "medium", "codex", "gpt-sol-medium", "failed", 1900, 300, "Could not start the benchmark: the editor was closed."),
-      j("f5", "old-probe", "s1", "light", "claude", "haiku", "killed", 2400, 30, "Stopped by the lead, no longer needed.")];
+      j("f5", "old-probe", "s1", "light", "claude", "haiku", "killed", 2400, 30, "Stopped by the lead, no longer needed."),
+      j("f6", "rename-config", "s2", "medium", "codex", "gpt-sol-medium", "done", 1300, 160, "Renamed the config keys to snake_case.", { changed: ["src/config.cs"],
+        isolation: { mode: "worktree", state: "conflict", outside_edits: [], readonly_wrote: false, applied: null } }),
+      j("f7", "fix-parser", "s1", "medium", "claude", "sonnet", "verified", 1700, 260, "Fixed the off-by-one in the query parser.", { changed: ["src/parser.py"], verify_note: "Tests pass.",
+        check: { cmd: "python -m pytest tests/test_parser.py", rc: 0, tail: "collected 18 items\n\ntests/test_parser.py ..................  [100%]\n\n18 passed in 0.41s", passed: true },
+        isolation: { mode: "worktree", state: "applied", outside_edits: [], readonly_wrote: false, applied: at(1420) },
+        hops: [{ worker: "gemini", model: "gemini-3.8-flash", started: at(2100), ended: at(1720), outcome: "check failed", note: "the check failed: 2 tests",
+          check: { cmd: "python -m pytest tests/test_parser.py", rc: 1, tail: "FAILED tests/test_parser.py::test_last_token - IndexError\nFAILED tests/test_parser.py::test_empty - AssertionError\n2 failed, 16 passed in 0.52s", passed: false } },
+          { worker: "claude", model: "sonnet", started: at(1700), ended: at(1440), outcome: "done", note: "" }] })];
+    // v3: where each job's changes stand (worktree isolation) and the automatic check
+    const setIso = (id, x) => { jobs.find(q => q.id === id).isolation = Object.assign({ mode: "worktree", state: "waiting", outside_edits: [], readonly_wrote: false, applied: null }, x); };
+    setIso("f2", { state: "applied", applied: at(1000) });
+    setIso("f1", { state: "waiting", outside_edits: ["src/net.cs", "build/config.json"] });
+    setIso("d1", { state: "nothing to apply" });
+    setIso("f3", { state: "waiting", readonly_wrote: true });
+    setIso("f4", { mode: "none", state: "nothing to apply" });
+    jobs.find(q => q.id === "f2").check = { cmd: "python -m unittest", rc: 0, tail: "Ran 42 tests in 1.8s\n\nOK", passed: true };
+    jobs.find(q => q.id === "f1").check = { cmd: "dotnet build", rc: 0, tail: "Build succeeded.\n    0 Warning(s)\n    0 Error(s)", passed: true };
+    jobs.find(q => q.id === "f4").check = { cmd: "dotnet test", rc: 1, tail: "error: the editor is not running\nTest run aborted.", passed: false };
     this.meta = { s1: { title: "Router refactor", lead: "claude", app: "VS Code", project: "tribaton", ago: 20, busy: true, doing: "Running tests", doingAgo: 12, task: "Split the router refactor into parts and get every test green", activity: [[12, "Running tests"], [40, "Editing select.py", 3], [70, "Fix the route lookup"], [95, "Reading route.py"], [130, "Starting a helper: check the old routing rules"], [300, "Planning how to split the work"], [420, "Searching the code"], [500, "Reading the request"]], step: "Checking the router tests from Claude", steps: [[30, "Checking the router tests from Claude"], [250, "Moved the tests job to Claude (Gemini out of quota)"], [400, "Split the refactor into three jobs"], [900, "Read the router code"]] }, s2: { title: "Shop API crash", lead: "codex", app: "VS Code", project: "shop-api", ago: 420 }, s3: { title: "Docs clean-up", lead: "gemini", app: "Terminal", project: "tribaton", ago: 90, step: "Waiting for the link fixes", steps: [[90, "Waiting for the link fixes"], [700, "Checking every link in the docs"], [900, "Reading the guide"]] } };
     jobs.forEach(x => { const m = this.meta[x.session]; x.session_lead = m.lead; x.session_app = m.app; });
     const ev = (s, job, kind, text) => ({ t: at(s), job, kind, text });
     this.data = { now: iso(t), version: "demo", lead: { name: "claude", model: "opus" },
       workers: [{ id: "claude", label: "Claude", available: true, reason: "", models: ["haiku", "sonnet", "opus"], cooldown_until: null },
-        { id: "codex", label: "Codex", available: true, reason: "", models: [], cooldown_until: null },
+        { id: "codex", label: "Codex", available: true, reason: "", models: [], cooldown_until: null, missing_flags: ["--safe-mode"] },
         { id: "gemini", label: "Gemini", available: true, reason: "", models: [], cooldown_until: null }],
       jobs, events: [ev(95, "w3", "start", "Gemini started (flash, 5 min limit)"), ev(168, "w4", "start", "Codex started the race (high effort, 30 min limit)"),
         ev(170, "w2", "start", "Claude started the race (opus, 30 min limit)"), ev(250, "w1", "start", "Claude took the job over (sonnet, 15 min limit)"),
         ev(260, "w1", "fallback", "Gemini could not take it (out of quota); resting until 18:40, the job moves on"), ev(430, "f1", "end", "finished in 3 min 30 s on Claude"),
         ev(660, "f1", "fallback", "Codex hit its time limit, the job moves on"), ev(660, "d1", "verify", "The lead accepted scan-docs")],
-      totals: { jobs: jobs.length, tokens_by_worker: { claude: 62700, codex: 51100, gemini: 48900 }, offloaded_tokens: 162700, runs_today: 11, success_rate: 0.82 } };
+      totals: { jobs: jobs.length, tokens_by_worker: { claude: 62700, codex: 51100, gemini: 48900 }, offloaded_tokens: 162700, runs_today: 11, success_rate: 0.82, claude_budget: { used: 1240000, limit: 2000000 } } };
     this.stats = { rows: [{ worker: "claude", model: "sonnet", runs: 14, ok: 13, rate: 0.93, avg_seconds: 210, avg_tokens: 42000 }, { worker: "codex", model: "gpt-sol-medium", runs: 11, ok: 8, rate: 0.73, avg_seconds: 150, avg_tokens: 18000 },
       { worker: "gemini", model: "gemini-3.8-flash", runs: 22, ok: 19, rate: 0.86, avg_seconds: 40, avg_tokens: 7000 }],
       suggestions: ["Small doc jobs work 86% of the time on Gemini Flash: keep sending them there.", "Codex runs out of time on long Unity jobs: give them a longer limit."] };
@@ -178,8 +196,19 @@ const Demo = {
       return this.settings;
     }
     if (p === "/api/log") return this.log(u.searchParams.get("id"), +u.searchParams.get("from") || 0);
-    const m = p.match(/^\/api\/job\/([^/]+)\/(stop|retry|verify)$/), job = m && d.jobs.find(x => x.id === m[1]);
+    const m = p.match(/^\/api\/job\/([^/]+)\/(stop|retry|verify|apply|revert)$/), job = m && d.jobs.find(x => x.id === m[1]);
     if (!job) return { ok: false };
+    const isoj = job.isolation;
+    if (m[2] === "apply") {
+      if (!isoj || isoj.mode !== "worktree" || !["waiting", "conflict"].includes(isoj.state)) return { error: "nothing to apply" };
+      if (isoj.state === "conflict") return { error: "your files changed since; apply by hand" };
+      Object.assign(isoj, { state: "applied", applied: this.iso(Date.now()) }); return { ok: true };
+    }
+    if (m[2] === "revert") {
+      if (!isoj || isoj.state !== "applied") return { error: "not applied" };
+      isoj.state = "reverted"; return { ok: true };
+    }
+    if (m[2] === "verify" && isoj && isoj.state === "waiting" && !body.ok && body.note === "discarded") isoj.state = "discarded";
     if (m[2] === "stop") { job.status = "killed"; job.ended = this.iso(Date.now()); job.seconds = elapsed(job); }
     else if (m[2] === "verify") { job.status = body.ok ? "verified" : "rejected"; job.verify_note = body.note || ""; }
     else {
@@ -393,6 +422,92 @@ function removeSheet(x) { // delete this chat's history in Tribaton only; option
 }
 function closeSheet() { const e = $("sheet"); if (e) e.remove(); }
 function closeMenu() { const m = $("cmenu"); if (m) m.remove(); }
+
+// ---------- v3: isolation (worktree changes), automatic checks, budget ----------
+const ISO_KEY = { applied: "applied", waiting: "waiting", conflict: "conflict", reverted: "reverted", "nothing to apply": "nothing", discarded: "discarded" };
+const ISO_CLS = { applied: "ok", waiting: "chk", conflict: "bad", reverted: "wait", nothing: "wait", discarded: "wait", none: "wait" };
+function isoKey(j) { // "" while the job still runs (pending) or when the server sends no isolation
+  const i = j && j.isolation; if (!i) return "";
+  return i.mode === "none" ? "none" : ISO_KEY[i.state] || "";
+}
+const isoSig = j => [isoKey(j), ((j.isolation || {}).outside_edits || []).length, !!(j.isolation || {}).readonly_wrote, j.check ? [j.check.passed, j.check.cmd] : 0, fixedOnRetry(j)];
+function isoChip(j) {
+  const k = isoKey(j); if (!k) return null;
+  const c = h("span", "st iso " + ISO_CLS[k] + (k === "none" ? " muted" : ""), T("iso_" + k)); c.dataset.iso = k;
+  c.title = k === "none" ? T("isoNoneTip") : k === "conflict" ? T("isoConflictHint") : k === "applied" && j.isolation.applied ? whenTxt(j.isolation.applied) : "";
+  return c;
+}
+function gWarn(j) { const w = isoWarnings(j).map(e => e.textContent); if (!w.length) return null; const e = h("span", "gwarn", "⚠"); e.title = w.join(" · "); e.setAttribute("aria-label", e.title); return e; }
+function isoWarnings(j) {
+  const i = j.isolation || {}, out = [];
+  if ((i.outside_edits || []).length) out.push(h("div", "isowarn", T("outsideEditsWarn", i.outside_edits.join(", "))));
+  if (i.readonly_wrote) out.push(h("div", "isowarn", T("readonlyWroteWarn")));
+  return out;
+}
+function fixedOnRetry(j) { // the check failed once, then a later hop (or the retry job) passed it
+  const c = j && j.check; if (!c) return false;
+  if (c.fixed) return true;
+  if (c.passed) return hopsOf(j).some(x => x.check && x.check.passed === false);
+  const r = jobsAll().find(x => x.retry_of === j.id);
+  return !!(r && r.check && r.check.passed);
+}
+function checkLine(j, full) {
+  const c = j.check; if (!c || !c.cmd) return null;
+  const ok = !!c.passed, line = h("div", "chkline " + (ok ? "ok" : "bad"), null, [h("span", "ci", ok ? "✓" : "✕"), h("span", "ct", T(ok ? "checkPassed" : "checkFailed", c.cmd))]);
+  line.title = c.cmd + (c.rc != null ? "  (rc " + c.rc + ")" : "");
+  if (fixedOnRetry(j)) line.appendChild(h("span", "st ok fix", T("fixedOnRetry")));
+  if (!full) return line;
+  const box = h("div", "chkbox", null, [line]);
+  const prev = hopsOf(j).filter(x => x.check && x.check.passed === false).map(x => x.check);
+  const tails = prev.concat([c]).filter(x => x.tail);
+  tails.forEach((x, i) => box.appendChild(h("details", "tech chktail", null, [h("summary", "", T("checkTail") + (x.rc != null ? " · rc " + x.rc : "") + (tails.length > 1 && i < tails.length - 1 ? " · " + T("checkFailed", x.cmd || c.cmd) : "")), h("pre", "", x.tail)])));
+  return box;
+}
+function closePop() { const p = $("pop"); if (p) { if (p._off) p._off(); p.remove(); } }
+function confirmPop(anchor, text, okLabel, fn, danger) { // small popover under the button
+  closePop();
+  const p = h("div", "pop", null, [h("p", "", text), h("div", "acts", null, [btn("btn", T("cancel"), closePop), btn("btn " + (danger ? "danger" : "primary"), okLabel, () => { closePop(); fn(); })])]);
+  p.id = "pop"; p.setAttribute("role", "dialog"); document.body.appendChild(p);
+  const r = anchor.getBoundingClientRect(), w = p.offsetWidth, ht = p.offsetHeight;
+  p.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + "px";
+  p.style.top = (r.bottom + 6 + ht > innerHeight ? Math.max(8, r.top - ht - 6) : r.bottom + 6) + "px";
+  const out = e => { if (!p.contains(e.target)) closePop(); }, esc = e => { if (e.key === "Escape") closePop(); };
+  setTimeout(() => { addEventListener("pointerdown", out, true); addEventListener("keydown", esc); }, 0);
+  p._off = () => { removeEventListener("pointerdown", out, true); removeEventListener("keydown", esc); };
+}
+async function isoAct(j, what) {
+  const path = "/api/job/" + j.id + "/" + (what === "discard" ? "verify" : what), body = what === "discard" ? { ok: false, note: "discarded" } : {};
+  let r = null;
+  try { r = await api("POST", path, body); } catch (e) { toast(T("actionFail", e.message || e)); return; }
+  if (!r || r.error || r.ok === false) toast(T("actionFail", (r && r.error) || "?"));
+  else toast(T(what === "apply" ? "appliedToast" : what === "revert" ? "revertedToast" : "discardedToast"));
+  S.sig = {}; F.traySig = ""; $("drawer").dataset.sig = ""; poll();
+}
+function isoButtons(j, withRevert) { // waiting|conflict -> Apply (+ Discard when waiting); applied -> Revert
+  const k = isoKey(j), i = j.isolation || {}, box = h("div", "isoacts");
+  const ask = (txt, lbl, what, danger) => e => { e.stopPropagation(); confirmPop(e.currentTarget, txt, lbl, () => isoAct(j, what), danger); };
+  if (k === "waiting" || k === "conflict") {
+    const txt = k === "conflict" ? T("confirmApplyConflict") : (i.outside_edits || []).length || i.readonly_wrote ? T("confirmApplyOutside") : T("confirmApplyT");
+    box.appendChild(btn("btn subtle sm", k === "conflict" ? T("applyRetry") : T("apply"), ask(txt, T("apply"), "apply")));
+    if (k === "waiting") box.appendChild(btn("btn quiet sm", T("discard"), ask(T("confirmDiscardT"), T("discard"), "discard", true)));
+  } else if (k === "applied" && withRevert) box.appendChild(btn("btn quiet sm", T("revert"), ask(T("confirmRevertT"), T("revert"), "revert", true)));
+  box.addEventListener("pointerdown", e => e.stopPropagation());
+  return box.firstChild ? box : null;
+}
+function isoBar(j) { // drawer: chip, conflict hint, warnings, actions
+  const k = isoKey(j); if (!k) return null;
+  const top = h("div", "isotop", null, [isoChip(j), k === "conflict" ? h("span", "isohint", T("isoConflictHint")) : k === "none" ? h("span", "isohint", T("isoNoneTip")) : null, isoButtons(j, true)]);
+  return h("div", "isobar", null, [top].concat(isoWarnings(j)));
+}
+const fmtB = n => fmtN(n).replace(/\.0(?=[kM]$)/, "");
+function budgetLine() {
+  const b = S.state && S.state.totals && S.state.totals.claude_budget; if (!b || !b.limit) return null;
+  const p = Math.max(0, (b.used || 0) / b.limit), bar = h("span", "bbar", null, [h("i")]);
+  bar.firstChild.style.width = Math.min(100, p * 100).toFixed(1) + "%";
+  const e = h("div", "budget" + (p >= 1 ? " full" : p > 0.8 ? " warn" : ""), null, [h("span", "", T("claudeBudget", fmtB(b.used || 0), fmtB(b.limit))), bar]);
+  e.title = Math.round(p * 100) + "%";
+  return e;
+}
 function renderSide() {
   const side = $("side"), ss = (S.raw && S.raw.sessions) || sessionsAll(); // the sidebar sees hidden chats too
   if (S.session && ss.length && !ss.some(x => x.id === S.session)) S.session = "";
@@ -559,6 +674,7 @@ function updateFlow(stage) {
   today.append(h("span", "lbl", T("today")), h("span", "", T("todayJobs", nJobs)));
   if (toks) today.appendChild(h("span", "", T("keptOff", fmtN(toks))));
   if (rate != null) today.appendChild(h("span", "", T("successP", Math.round(rate * (rate <= 1 ? 100 : 1)) + "%")));
+  { const old = stage.querySelector(".budget"), nb = budgetLine(); if (old) old.remove(); if (nb) today.after(nb); }
   // a chat that works without handing out jobs
   const solo = stage.querySelector(".solo"), ses = S.session && sessionsAll().find(x => x.id === S.session);
   // never say "all quiet" while a lead is busy: the Lead card already shows its live work
@@ -845,7 +961,7 @@ function renderTray(stage) {
   const jobs = jobsOf(), fin = jobs.filter(j => FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)));
   let list = fin.filter(j => isToday(j.ended || j.started)); if (!list.length) list = fin.slice(0, TRAY_MAX);
   const shown = S.trayAll ? list : list.slice(0, TRAY_MAX), group = !S.session && sessionsAll().length > 1;
-  const sig = JSON.stringify([LANG, S.trayAll, group, shown.map(j => [j.id, j.status, j.session]), list.length, Math.floor(nowMs() / 60000)]);
+  const sig = JSON.stringify([LANG, S.trayAll, group, shown.map(j => [j.id, j.status, j.session, isoSig(j)]), list.length, Math.floor(nowMs() / 60000)]);
   const tray = stage.querySelector(".tray"), box = tray.querySelector(".tlist");
   if (F.traySig === sig) return; F.traySig = sig;
   box.textContent = "";
@@ -853,7 +969,7 @@ function renderTray(stage) {
     const hp = hopsOf(j), path = hp.length > 1 ? hp.map(x => wname(x.worker)).join(" → ") : wname(j.worker);
     const mark = h("span", "mk " + stCls(j.status), null, [icon(j.status === "verified" ? "done" : j.status === "done" ? "wait" : j.status === "killed" ? "stop" : "err")]);
     const b = btn("ti", null, () => openJob(j.id)); b.dataset.id = j.id;
-    b.append(mark, h("span", "tt", null, [h("b", "", j.name), h("span", "", firstLine(j.summary) || stLabel(j.status))]), h("span", "tw", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), h("span", "", [path, modelLine(j), ago(j.ended || j.started)].filter(Boolean).join(" · "))]));
+    b.append(mark, h("span", "tt", null, [h("b", "", j.name), h("span", "", firstLine(j.summary) || stLabel(j.status))]), h("span", "tw", null, [h("span", "twc", null, [isoChip(j), h("span", "st " + stCls(j.status), stLabel(j.status))]), checkLine(j), h("span", "", [path, modelLine(j), ago(j.ended || j.started)].filter(Boolean).join(" · "))]));
     return b;
   };
   if (group) {
@@ -1046,6 +1162,8 @@ function graphNode(j) { // compact card: header, one slot per AI, helpers, verdi
   const v = j.status === "verified" ? T("accBy") : j.status === "rejected" ? T("rejBy") : j.status === "done" ? T("toCheck") : "";
   if (v) n.appendChild(h("div", "gfoot " + stCls(j.status), v));
   const rl = retryLine(j); if (rl) n.appendChild(rl);
+  const ik = isoKey(j), cl = checkLine(j);
+  if (ik || cl) n.appendChild(h("div", "giso", null, [cl, ik ? h("div", "gisor", null, [isoChip(j), gWarn(j), isoButtons(j)]) : null]));
   n.onclick = () => openJob(j.id);
   return n;
 }
@@ -1070,6 +1188,8 @@ function graphGroup(j) { // expanded: the job as a frame with start ● → one 
   row.appendChild(h("span", "bend s-" + j.status, null, [h("i"), h("small", "", verdict || "…")]));
   g.append(h("i", "pin in"), h("i", "pin out"), row);
   const rl = retryLine(j); if (rl) g.appendChild(rl);
+  const ik = isoKey(j), cl = checkLine(j);
+  if (ik || cl) g.appendChild(h("div", "giso", null, [cl, ik ? h("div", "gisor", null, [isoChip(j), gWarn(j), isoButtons(j)]) : null]));
   g.onclick = () => openJob(j.id);
   return g;
 }
@@ -1116,7 +1236,7 @@ function renderGraph(box, quick) {
     const keep = {};
     jobs.forEach(j => {
       keep[j.id] = 1;
-      const k = JSON.stringify([LANG, GOPT.mode, retrySig(j), j.status, j.worker, j.hops, (j.helpers || []).map(x => [x.done, x.text]), j.effort, j.model, j.verify_note]);
+      const k = JSON.stringify([LANG, GOPT.mode, retrySig(j), j.status, j.worker, j.hops, (j.helpers || []).map(x => [x.done, x.text]), j.effort, j.model, j.verify_note, isoSig(j)]);
       let n = st.nodes[j.id];
       if (!n || n._k !== k) {
         const nn = GOPT.mode === "expanded" ? graphGroup(j) : graphNode(j); nn._k = k; nn.dataset.id = j.id;
@@ -1177,7 +1297,7 @@ function buildCanvas(secs, id, ses, st, tall) {
   // pan: starts only after 3 px, so a plain click still opens a card; the click after a pan is swallowed
   let drag = null;
   if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (!cv.clientWidth) return; if (!st.view || st.fitAgain) { st.fitAgain = false; fitGraph(st, wrap); } else ensureVisible(st, wrap); }).observe(cv);
-  cv.addEventListener("pointerdown", e => { if (!st.view) return; if (e.button || e.target.closest(".gzoom, .gmini, .lnk2")) return;
+  cv.addEventListener("pointerdown", e => { if (!st.view) return; if (e.button || e.target.closest(".gzoom, .gmini, .lnk2, .isoacts")) return;
     const node = e.target.closest(".gnode, .ggroup"), nid = node ? (node.classList.contains("glead") ? "__lead" : node.dataset.id) : null;
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y, on: false, node: nid ? node : null, nid, nx: node ? node.offsetLeft : 0, ny: node ? node.offsetTop : 0 }; });
   cv.addEventListener("pointermove", e => {
@@ -1444,7 +1564,7 @@ function tick() { // live timers without a full render
 // ---------- history view ----------
 function renderHistory() {
   const root = $("v-history"), f = S.hf;
-  const sig = JSON.stringify([LANG, S.session, S.project, f, jobsOf().map(j => [j.id, j.status, j.worker, (j.hops || []).length])]);
+  const sig = JSON.stringify([LANG, S.session, S.project, f, jobsOf().map(j => [j.id, j.status, j.worker, (j.hops || []).length, isoSig(j)])]);
   if (S.sig.history === sig) return;
   S.sig.history = sig; root.textContent = "";
   { const js = jobsOf(), td = js.filter(j => isToday(j.created || j.started)), fin = js.filter(j => FINAL.includes(j.status)), good = fin.filter(j => j.status === "verified" || j.status === "done").length;
@@ -1472,8 +1592,8 @@ function renderHistory() {
     const who = h("td", "who"); hopsOf(j).forEach((x, i) => { if (i) who.append(h("span", "arr", "→")); const n = h("span", "wn", wname(x.worker)); n.style.color = wcol(x.worker); n.title = [x.model, x.outcome ? T("oc_" + ocKey(x.outcome)) : "", x.note].filter(Boolean).join(" · "); who.appendChild(n); });
     if (!j.worker && !hopsOf(j).length) who.textContent = "—";
     const sz = h("td", "opt", tierTxt(j)); sz.title = T("tierTip_" + j.tier);
-    const tr = h("tr", j.id === S.selected ? "sel" : "", null, [h("td", "", null, [h("span", "st " + stCls(j.status), stLabel(j.status))]), h("td", "jn", null, [h("b", "", j.name), h("span", "", j.project || "")]), who, sz,
-      h("td", "opt", j.started ? fmtT(elapsed(j)) : "—"), h("td", "when", ago(j.created || j.started)), h("td", "wide sum", cut(j.summary || "", 90))]);
+    const tr = h("tr", j.id === S.selected ? "sel" : "", null, [h("td", "stc", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), isoChip(j)]), h("td", "jn", null, [h("b", "", j.name), h("span", "", j.project || "")]), who, sz,
+      h("td", "opt", j.started ? fmtT(elapsed(j)) : "—"), h("td", "when", ago(j.created || j.started)), h("td", "wide sum", null, [h("span", "", cut(j.summary || "", 90)), checkLine(j)])]);
     tr.onclick = () => openJob(j.id); tr.title = [modelLine(j), helpersText(j)].filter(Boolean).join("\n");
     body.appendChild(tr);
   });
@@ -1516,13 +1636,14 @@ function renderDrawer() {
   if (S.step && S.tab === "timeline" && !S.selected && stepPanel(box)) return;
   const j = jobById(S.selected);
   if (!j || S.tab === "settings") { box.className = ""; box.textContent = ""; box.dataset.sig = ""; return; }
-  const D = S.dlog[j.id] || {}, sig = JSON.stringify([LANG, j, S.reject[j.id], D.at, j.status === "running" && S.feeds[j.id] ? S.feeds[j.id].childNodes.length : 0]);
+  const D = S.dlog[j.id] || {}, sig = JSON.stringify([LANG, j, S.reject[j.id], D.at, retrySig(j), j.status === "running" && S.feeds[j.id] ? S.feeds[j.id].childNodes.length : 0]);
   if (box.dataset.sig === sig && box.className === "open") return;
   const sc = box.scrollTop;
   box.dataset.sig = sig; box.className = "open"; box.textContent = "";
   const x = btn("x", "×", () => { S.selected = null; S.sig = {}; render(); }, T("close"));
-  box.appendChild(h("div", "dh", null, [h("div", "", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), h("h3", "", j.name)]), x]));
+  box.appendChild(h("div", "dh", null, [h("div", "", null, [h("div", "dchips", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), isoChip(j)]), h("h3", "", j.name)]), x]));
   box.appendChild(h("p", "sum", j.summary || T("noSummary")));
+  { const ib = isoBar(j); if (ib) box.appendChild(ib); const cl = checkLine(j, true); if (cl) box.appendChild(cl); }
   box.appendChild(actions(j));
   const sec = (title, kid) => { if (kid) box.appendChild(h("div", "sec", null, [h("div", "lbl", title), kid])); };
   const ol = h("ol", "tl"); let prev = null;
@@ -1560,7 +1681,7 @@ async function saveSettings(body, key) {
 }
 function renderSettings() {
   const root = $("v-settings"), st = S.settings;
-  const sig = JSON.stringify([LANG, st, S.saveMsg]); if (S.sig.settings === sig) return; S.sig.settings = sig;
+  const sig = JSON.stringify([LANG, st, S.saveMsg, workersAll().map(w => [w.id, w.missing_flags])]); if (S.sig.settings === sig) return; S.sig.settings = sig;
   root.textContent = "";
   if (!st) { root.appendChild(h("div", "empty", null, [h("b", "", T("noSettings"))])); return; }
   { // auto-delegate: the lead's self-contained helper jobs go to the worker AIs
@@ -1581,7 +1702,8 @@ function renderSettings() {
   root.appendChild(h("h2", "", T("perWorker")));
   const rows = h("div", "card wrows");
   workersAll().forEach(wk => {
-    const cfg = (st.workers || {})[wk.id]; if (!cfg) return;
+    const mf = (wk.missing_flags || []).filter(Boolean), flagWarn = mf.length ? h("div", "flagwarn", T("missingFlagsWarn", mf.join(", "))) : null;
+    const cfg = (st.workers || {})[wk.id]; if (!cfg) { if (flagWarn) rows.appendChild(h("div", "wrow", null, [h("div", "wn", null, [avatar(wk.id, true), h("b", "", wk.label || wk.id)]), flagWarn])); return; }
     const push = () => { clearTimeout(saveTimers[wk.id]); saveTimers[wk.id] = setTimeout(() => saveSettings({ worker: wk.id, subagents: cfg.subagents, max_subagents: cfg.max_subagents, max_parallel: cfg.max_parallel }, wk.id), 400); };
     const seg = h("div", "seg");
     ["off", "auto", "on"].forEach(m => seg.appendChild(btn(cfg.subagents === m ? "on" : "", T("sub_" + m), () => { cfg.subagents = m; if (m === "off") cfg.max_subagents = 0; else if (!cfg.max_subagents) cfg.max_subagents = 3; render(); push(); })));
@@ -1596,6 +1718,7 @@ function renderSettings() {
       h("div", "fld", null, [h("span", "lbl", T("maxPar")), stepper(cfg.max_parallel, 1, 8, v => { cfg.max_parallel = v; }, false)]),
       h("div", "fld react", null, [h("span", "lbl", T("account")), btn("btn subtle", T("reactivate"), () => reactivate(wk.id), T("reactD")), h("span", "mut", T("reactD"))])]);
     const m = S.saveMsg[wk.id]; if (m) row.appendChild(h("span", "save" + (m.ok ? " ok" : " err"), m.t));
+    if (flagWarn) row.appendChild(flagWarn);
     rows.appendChild(row);
   });
   root.appendChild(rows);
@@ -1627,6 +1750,62 @@ function render() {
   document.querySelectorAll(".view.on .trackwrap").forEach(w => w._follow && w._follow());
 }
 
+// ---------- self-test (?demo=1&selftest=1): render every tab in both languages; the result goes to the title ----------
+async function selfTest() {
+  const errs = [], wait = ms => new Promise(r => setTimeout(r, ms));
+  addEventListener("error", e => errs.push(e.message || "error"));
+  addEventListener("unhandledrejection", e => errs.push(String(e.reason)));
+  const need = (ok, what) => { if (!ok) throw new Error(what); };
+  const q = sel => document.querySelector(sel), qa = sel => document.querySelectorAll(sel);
+  try {
+    S.session = ""; S.project = ""; S.showHidden = true; GOPT.st = "all"; GOPT.hideOld = false; GOPT.mode = "compact"; TLS.mode = "g";
+    const keys = ["iso_applied", "iso_waiting", "iso_conflict", "iso_reverted", "iso_nothing", "iso_discarded", "iso_none", "isoNoneTip", "isoConflictHint", "apply", "applyRetry", "discard", "revert",
+      "confirmApplyT", "confirmApplyOutside", "confirmApplyConflict", "confirmRevertT", "confirmDiscardT", "appliedToast", "revertedToast", "discardedToast", "actionFail",
+      "checkPassed", "checkFailed", "fixedOnRetry", "checkTail", "outsideEditsWarn", "readonlyWroteWarn", "claudeBudget", "missingFlagsWarn"];
+    keys.forEach(k => need(I18N.en[k] && I18N.tr[k], "missing text " + k));
+    await poll();
+    for (const lang of ["tr", "en"]) {
+      setLang(lang); S.sig = {}; $("side").dataset.sig = ""; $("drawer").dataset.sig = "";
+      for (const tab of TABS) {
+        setTab(tab); await wait(30);
+        need($("v-" + tab).classList.contains("on") && $("v-" + tab).childNodes.length, lang + ": tab " + tab + " is empty");
+      }
+    }
+    setTab("flow"); await wait(30);
+    const bud = q("#v-flow .budget"); need(bud && bud.textContent.includes("1.2M / 2M") && q("#v-flow .budget .bbar i"), "budget line");
+    need(q("#v-flow .tray .iso"), "Done list chip");
+    setTab("timeline"); await wait(60);
+    need(q("#v-timeline .giso .iso"), "graph card chip");
+    need(q('#v-timeline .giso .isoacts'), "graph card Apply");
+    setTab("history"); await wait(30);
+    ["applied", "waiting", "conflict", "nothing", "none"].forEach(k => need(q('#v-history .iso[data-iso="' + k + '"]'), "History chip " + k));
+    need(q('#v-history .iso[data-iso="none"]').title === T("isoNoneTip"), "No isolation tooltip");
+    need(q("#v-history .chkline.ok") && q("#v-history .chkline.bad") && q("#v-history .chkline .fix"), "History check lines");
+    setTab("settings"); await wait(30);
+    need(q("#v-settings .flagwarn") && q("#v-settings .flagwarn").textContent.includes("--safe-mode"), "missing flags warning");
+    setTab("history");
+    const drawer = id => { openJob(id); $("drawer").dataset.sig = ""; renderDrawer(); return $("drawer"); };
+    let d = drawer("f7");
+    need(d.querySelector(".dchips .iso.ok") && d.querySelector(".chkbox .fix") && d.querySelectorAll(".chkbox .chktail pre").length === 2, "drawer check + fixed on retry");
+    need([...d.querySelectorAll(".isoacts button")].map(b => b.textContent).join() === T("revert"), "drawer Revert");
+    d = drawer("f1");
+    need(d.querySelector(".isowarn") && d.querySelector(".isowarn").textContent.includes("src/net.cs, build/config.json"), "outside edits warning");
+    need([...d.querySelectorAll(".isoacts button")].map(b => b.textContent).join() === [T("apply"), T("discard")].join(), "drawer Apply + Discard");
+    d.querySelector(".isoacts button").click(); need(q("#pop"), "confirm popover"); q("#pop .btn.primary").click(); need(!q("#pop"), "popover closes");
+    await wait(30); need(jobById("f1").isolation.state === "applied" && q("#toast") && q("#toast").textContent === T("appliedToast"), "apply + toast");
+    d = drawer("f6");
+    need(d.querySelector(".isohint") && [...d.querySelectorAll(".isoacts button")].map(b => b.textContent).join() === T("applyRetry"), "conflict hint + Apply retry");
+    await isoAct(jobById("f6"), "apply"); need(q("#toast").textContent.startsWith(T("actionFail", "").trim().slice(0, 5)), "failed apply toast");
+    d = drawer("f3"); need(d.querySelector(".isowarn") && d.querySelector(".isowarn").textContent === T("readonlyWroteWarn"), "read-only warning");
+    await isoAct(jobById("f3"), "discard"); need(jobById("f3").isolation.state === "discarded" && jobById("f3").status === "rejected", "discard");
+    await isoAct(jobById("f2"), "revert"); need(jobById("f2").isolation.state === "reverted", "revert");
+    d = drawer("f2"); need(d.querySelector('.iso[data-iso="reverted"]'), "reverted chip");
+    S.selected = null; render();
+    need(!errs.length, "page error: " + errs[0]);
+    document.title = "SELFTEST OK";
+  } catch (e) { document.title = "SELFTEST FAIL: " + (e && e.message || e); }
+}
+
 // ---------- boot ----------
 (function boot() {
   const q = new URLSearchParams(location.search);
@@ -1652,6 +1831,7 @@ function render() {
   addEventListener("keydown", e => { if (e.key === "Escape" && S.selected) { S.selected = null; S.sig = {}; render(); } });
   let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { renderChrome(); if (S.tab === "flow") renderFlow(); if (S.tab === "timeline") renderTimeline(); }, 120); });
   if (q.get("job")) { S.selected = q.get("job"); setTimeout(() => loadSteps(S.selected), 300); }
+  if (S.demo && q.get("selftest") === "1") { selfTest(); return; }
   pollLoop();
   setInterval(tick, 1000);
 })();

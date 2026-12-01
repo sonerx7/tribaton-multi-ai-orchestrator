@@ -20,6 +20,10 @@
   "keep_days": 14,
   "lean_workers": true,
   "auto_route": true,
+  "isolate": true,
+  "apply": "auto",
+  "fix_on_fail": true,
+  "claude_daily_tokens": 2000000,
   "tiers": {
     "light": [
       {

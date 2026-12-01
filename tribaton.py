@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
+import fnmatch
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -55,6 +57,7 @@ def ignore_session(sid: str, on: bool = True) -> None:
     (ids.add if on else ids.discard)(sid)
     save_json(IGNORED, sorted(ids))
 LOCKS = HOME / "locks"
+WORKTREES = HOME / "wt"
 PORT = int(os.environ.get("TRIBATON_PORT") or 7337)
 IS_WIN = os.name == "nt"
 WORKER_IDS = ("claude", "codex", "gemini")
@@ -66,6 +69,8 @@ QUOTA_RE = re.compile(r"quota|rate.?limit|\b429\b|exhaust|usage limit|not logged
                       r"|model\W.{0,40}(not found|does not exist|not available|unavailable|not supported)", re.I)
 GIT_WRITES = ("add", "commit", "push", "tag", "checkout", "reset", "stash", "mv", "rm", "clean", "restore",
               "rebase", "merge")
+OPTIONAL_FLAGS = {"--safe-mode", "--tools", "--no-session-persistence", "--effort", "--ignore-user-config"}
+CLAUDE_BUDGET_REASON = "Claude worker budget for today used up"
 
 
 # ----------------------------------------------------------------------------------------------------------- basics
@@ -369,38 +374,58 @@ def run_quick(cmd: list[str], timeout: int = 30) -> tuple[int, str]:
 
 
 # -------------------------------------------------------------------------------------------------------- workers
+def check_flags(cmd: list, flags: tuple, worker: dict) -> None:
+    """CLI drift: which of the flags Tribaton passes this CLI's --help no longer lists. A missing optional flag is
+    dropped from the command line; a missing required one takes the worker out of the team."""
+    rc, help_text = run_quick([*cmd, "--help"], 30)
+    worker["missing_flags"] = []
+    if rc or not help_text.strip():  # no help to read (slow start, odd build): assume nothing changed
+        return
+    missing = [f for f in flags if not re.search(r"(?<![\w-])" + re.escape(f) + r"(?![\w-])", help_text)]
+    worker["missing_flags"] = missing
+    required = [f for f in missing if f not in OPTIONAL_FLAGS]
+    if required:
+        worker.update(available=False, reason="CLI missing required flag(s): " + ", ".join(required))
+
+
 def probe() -> dict:
     """Ask each CLI, cheaply, whether it can take work. Never reads a key's value."""
     out = {}
-    cl = which("claude")
+    cl = binx("claude")
     out["claude"] = {"available": bool(cl), "reason": "" if cl else "claude CLI not found", "models": [],
                      "via": "cli"}
-    cx = which("codex")
+    if cl:
+        check_flags(cl, ("--safe-mode", "--tools", "--no-session-persistence", "--effort", "--output-format"),
+                    out["claude"])
+    cx = binx("codex")
     if cx:
-        rc, txt = run_quick([cx, "login", "status"], 90)  # a cold start of the Codex binary can take a while
+        rc, txt = run_quick([*cx, "login", "status"], 90)  # a cold start of the Codex binary can take a while
         signed = rc == 0 or ("timed out" in txt.lower() and any(p.exists() for p in auth_files("codex")))
         out["codex"] = {"available": signed, "reason": "" if signed else "codex not signed in", "models": []}
+        check_flags([*cx, "exec"], ("--ignore-user-config", "-o"), out["codex"])
     else:
         out["codex"] = {"available": False, "reason": "codex CLI not found", "models": []}
     gm = {"available": False, "reason": "neither agy nor gemini CLI found", "models": [], "via": ""}
-    agy = which("agy")
+    agy = binx("agy")
     if agy:
-        rc, txt = run_quick([agy, "models"], 60)
+        rc, txt = run_quick([*agy, "models"], 60)
         models = [ln.split("\t")[0].strip() for ln in txt.splitlines() if "\t" in ln]
         if models:
             gm = {"available": True, "reason": "", "models": models, "via": "agy"}
         else:
             gm["reason"] = "agy lists no models (not signed in or no quota)"
-    if not gm["available"] and which("gemini"):
+        check_flags(agy, ("--add-dir", "--settings", "--output-format"), gm)
+    if not gm["available"] and binx("gemini"):
         signed = bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
                       or (Path.home() / ".gemini" / "oauth_creds.json").exists())
         gm = {"available": signed, "reason": "" if signed else "gemini CLI not signed in", "models": [],
-              "via": "cli"}
+              "via": "cli", "missing_flags": gm.get("missing_flags", [])}
     out["gemini"] = gm
     enabled = config().get("enabled", {})
     with file_lock(WORKERS):
         old = load_json(WORKERS, {})
         for wid in WORKER_IDS:
+            out[wid].setdefault("missing_flags", [])
             out[wid]["checked"] = now()
             out[wid]["cooldown_until"] = (old.get(wid) or {}).get("cooldown_until")
             if not enabled.get(wid, True):
@@ -439,13 +464,13 @@ def wake_rested(data: dict) -> dict:
     for wid, w in data.items():
         if isinstance(w, dict) and cooling(w) and w.get("cooldown_auth") is not None \
                 and auth_stamp(wid) > float(w["cooldown_auth"]) + 1:
-            w.update(cooldown_until=None, reason="")
+            w.update(cooldown_until=None, reason="" if w.get("available", True) else w.get("reason", ""))
             woke.append(wid)
     if woke:
         with file_lock(WORKERS):
             fresh = load_json(WORKERS, {})
             for wid in woke:
-                fresh.setdefault(wid, {}).update(cooldown_until=None, reason="")
+                fresh.setdefault(wid, {}).update(cooldown_until=None, reason=data[wid]["reason"])
             save_json(WORKERS, fresh)
         for wid in woke:
             event("note", f"{LABELS[wid]} is signed in again (account changed): back in the team")
@@ -574,9 +599,13 @@ def candidates(tier: str, kind: str = "", only: str = "") -> list[dict]:
 
 def pick(tier: str, kind: str = "", only: str = "", skip: set | None = None, effort: str = "") -> list[dict]:
     """All runnable candidates, best first, each with a concrete model."""
-    ws, out = workers(), []
+    ws, out, over = workers(), [], None
     for c in (with_effort(c, effort) for c in candidates(tier, kind, only)):
         w = ws.get(c["worker"], {})
+        if c["worker"] == "claude":  # Claude workers share the lead's quota: a daily cap (read only when needed)
+            over = claude_over_budget() if over is None else over
+            if over:
+                continue
         if not w.get("available") or cooling(w) or (skip and c["worker"] in skip):
             continue
         if c["worker"] == "gemini" and c.get("via", "agy") != w.get("via"):
@@ -584,7 +613,7 @@ def pick(tier: str, kind: str = "", only: str = "", skip: set | None = None, eff
         model = resolve_model(c, w)
         if model is None:
             continue
-        out.append({**c, "model": model})
+        out.append({**c, "model": model, "missing_flags": w.get("missing_flags", [])})
     return out
 
 
@@ -592,29 +621,37 @@ def pick(tier: str, kind: str = "", only: str = "", skip: set | None = None, eff
 def build_cmd(c: dict, out_txt: Path, prompt: str, wd: Path) -> tuple[list[str], str | None]:
     """Return (argv, stdin_text). The prompt goes through stdin where the CLI allows it (no command-line limit)."""
     w = c["worker"]
+    missing = c.get("missing_flags", [])
     if w == "claude":
         deny = [f"Bash(git {g}:*)" for g in GIT_WRITES] + ["Bash(gh pr:*)", "Bash(gh repo:*)", "Read(**/.env)",
                                                             "Read(**/.env.*)"]
         if c.get("subagents") == "off":
             deny += ["Agent", "Task"]  # Claude's subagent tool (named Task in older versions)
         # --no-session-persistence: a worker is never saved as a chat, so it never shows up in the user's chat list
-        argv = [*binx("claude"), "-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose",
+        argv = [*binx("claude"), "-p", "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "bypassPermissions", "--disallowedTools", *deny]
+        if "--no-session-persistence" not in missing:
+            argv += ["--no-session-persistence"]
         if config().get("lean_workers", True):
             # --safe-mode: no CLAUDE.md, plugins, hooks, MCP servers or skills (measured 62.9k -> 38.9k input tokens);
             # --tools: only the tools a job needs (with it, 8.3k). Also keeps the user's plugins out of the worker.
             tools = "Read,Edit,Write,Bash,Grep,Glob" + (",Agent" if c.get("subagents") != "off" else "")
-            argv += ["--safe-mode", "--tools", tools]
+            if "--safe-mode" not in missing:
+                argv += ["--safe-mode"]
+            if "--tools" not in missing:
+                argv += ["--tools", tools]
         if c.get("model"):
             argv += ["--model", c["model"]]
-        if c.get("effort"):
+        if c.get("effort") and "--effort" not in missing:
             argv += ["--effort", c["effort"]]
         return argv, prompt
     if w == "codex":
         argv = [*binx("codex"), "exec", "-s", "workspace-write", "--skip-git-repo-check", "-o", str(out_txt)]
         if config().get("lean_workers", True):
             # no ~/.codex config or AGENTS.md files: measured 23.4k -> 5.4k tokens for the same small job
-            argv += ["--ignore-user-config", "-c", "project_doc_max_bytes=0"]
+            if "--ignore-user-config" not in missing:
+                argv += ["--ignore-user-config"]
+            argv += ["-c", "project_doc_max_bytes=0"]
             sandbox = codex_windows_sandbox()
             if sandbox:  # the one user setting a lean Codex still needs to write files on Windows
                 argv += ["-c", f"windows.sandbox={sandbox}"]
@@ -882,11 +919,365 @@ def edit_paths(brief: str) -> list:
     if not m or re.match(r"\s*none\b", m.group(1), re.I):
         return []
     out = []
-    for part in re.split(r",|;|\band\b", m.group(1)):
-        part = re.sub(r"\b(only|files?|folders?|the)\b", "", part, flags=re.I).strip().strip("`'\". ")
+    for part in re.split(r",|;|\band\b", re.split(r"\.\s", m.group(1) + " ")[0]):  # up to the sentence's end
+        part = re.sub(r"\s*\([^)]*\)?\s*$", "", part.strip())  # "tribaton.py (whole file)"
+        part = re.sub(r"^((only|files?|folders?|the)\s+)+|(\s+(only|files?|folders?))+$", "", part, flags=re.I)
+        part = part.strip().rstrip(".").strip("`'\" ")
         if part:
-            out.append(part.replace("\\", "/").rstrip("/").lower())
+            out.append(os.path.normcase(part.replace("\\", "/")).replace("\\", "/").rstrip("/"))
     return out
+
+
+# ------------------------------------------------------------------------------------------------------- isolation
+class JobError(Exception):
+    pass
+
+
+def git(wd: Path, *args: str, env: dict | None = None, required: bool = True) -> subprocess.CompletedProcess:
+    ge = dict(os.environ)
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY",
+              "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS",
+              "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
+        ge.pop(k, None)
+    ge.update(GIT_OPTIONAL_LOCKS="0", LC_ALL="C", **(env or {}))
+    try:
+        p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=wd, env=ge, capture_output=True,
+                           stdin=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise JobError(f"git {args[0]}: {exc}") from exc
+    if p.returncode and required:
+        raise JobError(f"git {args[0]}: {os.fsdecode(p.stderr).strip()}")
+    return p
+
+
+def git_names(raw: bytes) -> list:
+    return [os.fsdecode(p) for p in raw.split(b"\0") if p]
+
+
+def repo_lock(root: Path) -> Path:
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
+    return HOME / "repo-locks" / key
+
+
+def patch_path(job: dict, applied: bool = False) -> Path:
+    return JOBS / job["id"] / ("applied.patch" if applied else "changes.patch")
+
+
+def git_delta(wd: Path, base: str, *args: str, env: dict | None = None) -> bytes:
+    return git(wd, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", *args, base,
+               env=env).stdout
+
+
+def start_isolation(job: dict, wd: Path) -> Path:
+    """Give the worker its own detached worktree of the repository: a snapshot of the user's tracked changes plus
+    copies of untracked files. The user's tree, index and branches are never touched. Returns the worker's folder."""
+    if not shutil.which("git"):
+        event("note", "git not found: no isolation", job["id"])
+        return wd
+    p = git(wd, "rev-parse", "--show-toplevel", required=False)
+    if p.returncode:
+        if b"not a git repository" not in p.stderr:
+            raise JobError(os.fsdecode(p.stderr).strip())
+        event("note", "not a git repo: no isolation", job["id"])
+        return wd
+    root = Path(os.fsdecode(p.stdout).rstrip("\r\n")).resolve()
+    wt = WORKTREES.resolve() / job["id"]
+    rel = wd.relative_to(root)
+    ident = {f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER")
+             for field, value in (("NAME", "Tribaton"), ("EMAIL", "tribaton@localhost"))}
+    with file_lock(repo_lock(root), timeout=120) as held:
+        if not held:
+            raise JobError("repository is busy; could not take a snapshot")
+        d = job_path(job["id"]).parent
+        with tempfile.TemporaryDirectory(dir=d) as scratch:
+            index = Path(scratch) / "index"
+            original = Path(os.fsdecode(git(root, "rev-parse", "--git-path", "index").stdout).rstrip("\r\n"))
+            if (root / original).exists():
+                shutil.copyfile(root / original, index)
+            env = {**ident, "GIT_INDEX_FILE": str(index)}
+            head = git(root, "rev-parse", "--verify", "HEAD", required=False)
+            if head.returncode:
+                # An unborn branch has no HEAD to give worktree add.
+                git(root, "add", "-u", env=env)
+                tree = git(root, "write-tree", env=env).stdout.decode().strip()
+                base = git(root, "commit-tree", tree, "-m", "Tribaton snapshot", env=env).stdout.decode().strip()
+            else:
+                base = (git(root, "stash", "create", env=env).stdout or head.stdout).decode().strip()
+        untracked = git_names(git(root, "ls-files", "--others", "--exclude-standard", "-z").stdout)
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        isolation = {"mode": "worktree", "base": base, "path": str(wt), "root": str(root), "state": "pending",
+                     "outside_edits": [], "readonly_wrote": False, "applied": None}
+        job["isolation"] = isolation
+        save_job(job)
+        git(root, "-c", "core.hooksPath=" + os.devnull, "worktree", "add", "--detach", str(wt), base)
+        state_dir = HOME.resolve()
+        for name in untracked:
+            src, dst = root / name, wt / name
+            if src == state_dir or state_dir in src.parents or src.is_dir() and not src.is_symlink():
+                continue  # Tribaton's own state, or a nested repository git lists as a folder
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst, follow_symlinks=False)
+        git(wt, "add", "-A")
+        tree = git(wt, "write-tree").stdout.decode().strip()
+        if tree != git(wt, "rev-parse", "HEAD^{tree}").stdout.decode().strip():
+            # Keep the copied files in the baseline so only the worker's edits reach the patch.
+            snapshot = git(wt, "commit-tree", tree, "-p", base, "-m", "Tribaton snapshot", env=ident)
+            isolation["snapshot"] = snapshot.stdout.decode().strip()
+            git(wt, "update-ref", "HEAD", isolation["snapshot"])
+        (wt / rel).mkdir(parents=True, exist_ok=True)
+        isolation["ready"] = True
+        save_job(job)
+    return wt / rel
+
+
+def remove_worktree(job: dict) -> None:
+    iso = job["isolation"]
+    wt = WORKTREES.resolve() / job["id"]
+    if Path(iso["path"]) != wt or wt.resolve() != wt or wt.parent != WORKTREES.resolve():
+        raise JobError("unexpected worktree path")
+    root = Path(iso["root"])
+    if wt.exists():
+        git(root, "worktree", "remove", "--force", str(wt))
+    git(root, "worktree", "prune")
+
+
+def discard_worktree(job: dict) -> None:
+    try:
+        remove_worktree(job)
+    except JobError as exc:
+        event("note", f"worktree cleanup deferred: {exc}", job["id"])
+
+
+def collect_patch(job: dict) -> None:
+    iso = job["isolation"]
+    wt = Path(iso["path"])
+    if not iso.get("ready"):
+        iso["state"] = "discarded"
+        return
+    git(wt, "add", "-A")
+    base = iso.get("snapshot") or iso["base"]
+    patch = git_delta(wt, base, "--binary", "--src-prefix=a/", "--dst-prefix=b/")
+    changed = git_names(git_delta(wt, base, "--name-only", "-z"))
+    # the brief's Edit paths, relative to the repository root (absolute ones too, when inside it)
+    edits = []
+    for path in job.get("edit") or []:
+        full = os.path.normpath(os.path.join(job["workdir"], path))
+        rel = os.path.relpath(full, iso["root"]) if os.path.splitdrive(full)[0].lower() == \
+            os.path.splitdrive(iso["root"])[0].lower() else ".."
+        if rel != ".." and not rel.startswith(".." + os.sep):
+            edits.append(os.path.normcase(rel).replace("\\", "/"))
+    outside = []
+    if job.get("edit"):  # no Edit line at all: no scope to hold the worker to
+        for name in changed:
+            key = os.path.normcase(name).replace("\\", "/")
+            if not any(p == "." or key == p or key.startswith(p + "/") or fnmatch.fnmatch(key, p) for p in edits):
+                outside.append(name)
+    f = patch_path(job)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_bytes(patch)
+    os.replace(tmp, f)
+    job["changed"] = changed
+    iso.update(state="waiting" if patch else "nothing to apply", outside_edits=outside,
+               readonly_wrote=bool(changed and job.get("readonly")))
+
+
+def apply_args(patch: Path, reverse: bool = False) -> list:
+    return ["apply", "--whitespace=nowarn", *(["-R"] if reverse else []), str(patch)]
+
+
+def resolve_patch(job: dict, root: Path, patch: Path, scratch: Path) -> Path:
+    # A failed 3-way leaves conflicts in its index. Give it a separate copy of the affected files' entries.
+    env = {"GIT_INDEX_FILE": str(scratch / "index"), "GIT_LITERAL_PATHSPECS": "1"}
+    git(root, "read-tree", "--empty", env=env)
+    names = [name for name in job["changed"] if os.path.lexists(root / name) and
+             (not (root / name).is_dir() or (root / name).is_symlink())]
+    if names:
+        names_file = scratch / "paths"
+        names_file.write_bytes(b"\0".join(map(os.fsencode, names)) + b"\0")
+        git(root, "add", "-f", "--pathspec-from-file=" + str(names_file), "--pathspec-file-nul", env=env)
+    tree = git(root, "write-tree", env=env).stdout.decode().strip()
+    git(root, "apply", "--cached", "--3way", "--whitespace=nowarn", str(patch), env=env)
+    merged = scratch / "merged.patch"
+    merged.write_bytes(git_delta(root, tree, "--binary", "--src-prefix=a/", "--dst-prefix=b/", env=env))
+    return merged
+
+
+def change_tree(job: dict, reverse: bool = False) -> None:
+    iso = job.get("isolation") or {}
+    state = iso.get("state")
+    if state == ("reverted" if reverse else "applied") or (not reverse and state == "nothing to apply"):
+        return
+    if state not in (("applied",) if reverse else ("waiting", "conflict")):
+        raise JobError(f"no patch to {'revert' if reverse else 'apply'} ({state or 'not isolated'})")
+    root = Path(iso["root"])
+    patch = patch_path(job, reverse)
+    applied = patch_path(job, True)
+    with file_lock(repo_lock(root), timeout=120) as held:
+        if not held:
+            raise JobError("repository is busy; retry the patch action")
+        with tempfile.TemporaryDirectory(dir=patch.parent) as path:
+            try:
+                if not reverse:
+                    check = git(root, "apply", "--check", "--whitespace=nowarn", str(patch), required=False)
+                    if check.returncode:
+                        patch = resolve_patch(job, root, patch, Path(path))
+                    applied.write_bytes(patch.read_bytes())
+                    patch = applied
+                if patch.stat().st_size:
+                    args = apply_args(patch, reverse)
+                    git(root, args[0], "--check", *args[1:])
+                    git(root, *args)
+            except (JobError, OSError) as exc:
+                if not reverse:
+                    iso["state"] = "conflict"
+                iso["error"] = str(exc)[:500]
+                save_job(job)
+                event("note", f"patch {'revert' if reverse else 'apply'} failed: {exc}", job["id"])
+                raise JobError(str(exc)) from exc
+            iso.pop("error", None)
+            iso["state"] = "reverted" if reverse else "applied"
+            iso["reverted" if reverse else "applied"] = now()
+            save_job(job)
+    discard_worktree(job)
+    event("note", f"patch {iso['state']}", job["id"])
+
+
+def patch_action(jid: str, action: str, note: str = "") -> dict:
+    j = load_job(jid)
+    with file_lock(job_path(j["id"]), timeout=120) as held:
+        if not held:
+            raise JobError("job is busy; retry the patch action")
+        job = reap(load_json(job_path(j["id"]), {}))
+        if job.get("status") not in FINAL:
+            raise JobError("job has not finished")
+        iso = job.get("isolation") or {}
+        if iso.get("state") in ("pending", "error") and iso.get("ready") and Path(iso["path"]).is_dir():
+            collect_patch(job)  # its runner stopped before saving the changes: save them now
+            save_job(job)
+        if action in ("apply", "revert"):
+            change_tree(job, reverse=action == "revert")
+        else:
+            accept = action == "accept"
+            if accept and iso.get("state") in ("waiting", "conflict"):
+                change_tree(job)
+            elif accept and iso.get("state") in ("reverted", "discarded", "pending"):
+                raise JobError(f"cannot accept a {iso['state']} patch")
+            elif not accept and iso.get("state") == "applied":
+                change_tree(job, reverse=True)
+            elif not accept and iso.get("state") in ("waiting", "conflict"):
+                iso["state"] = "discarded"
+                save_job(job)
+                discard_worktree(job)
+            set_verdict(job, accept, note)
+        return job
+
+
+def cmd_patch(a) -> int:
+    try:
+        job = patch_action(a.id, a.cmd)
+    except JobError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(job["isolation"]["state"])
+    return 0
+
+
+def cmd_diff(a) -> int:
+    job = load_job(a.id)
+    patch = patch_path(job)
+    if not patch.is_file():
+        print("no patch saved")
+        return 1
+    if not patch.stat().st_size:
+        print("nothing to apply")
+        return 0
+    try:
+        print(git(patch.parent, "apply", "--stat", str(patch)).stdout.decode("utf-8", errors="replace").rstrip())
+    except JobError as exc:
+        print(f"(no stat: {exc})")
+    with patch.open("rb") as f:
+        data = f.read(24001)
+    print(data[:24000].decode("utf-8", errors="replace").rstrip())
+    if len(data) > 24000:
+        print(f"... full patch: {patch}")
+    return 0
+
+
+def check_cmd(brief: str) -> str:
+    """The automatic check: the first backticked command on the brief's `Done when:` line ("" when none)."""
+    m = re.search(r"^\s*Done when\s*:(.*)$", brief, re.M | re.I)
+    c = re.search(r"`([^`\n]+)`", m.group(1)) if m else None
+    return c.group(1).strip() if c else ""
+
+
+def run_check(cmd: str, cwd: Path) -> dict:
+    """Run the check in the worker's folder (10 min at most). Keeps the last 1500 characters of its output."""
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WIN else {"start_new_session": True}
+    try:
+        proc = subprocess.Popen(cmd, shell=True, cwd=str(cwd), env=worker_env(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+    except OSError as exc:
+        return {"cmd": cmd, "rc": None, "tail": str(exc)[-1500:], "passed": False}
+    try:
+        out, _ = proc.communicate(timeout=600)
+        rc = proc.returncode
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+        out, rc = (proc.communicate()[0] or b"") + b"\n(check timed out after 10 min)", None
+    tail = (out or b"").decode("utf-8", errors="replace")[-1500:]
+    return {"cmd": cmd, "rc": rc, "tail": tail, "passed": rc == 0}
+
+
+def check_job(job: dict, cmd: str, wd: Path) -> dict:
+    """The automatic check. In a worktree the worker's files are staged first and whatever the check itself
+    leaves behind (caches, build output) is removed after it, so it never reaches the patch."""
+    iso = job.get("isolation") or {}
+    wt = Path(iso["path"]) if iso.get("ready") else None
+    if wt:
+        git(wt, "add", "-A")
+    chk = run_check(cmd, wd)
+    if wt:
+        git(wt, "checkout-index", "-a", "-f")
+        git(wt, "clean", "-fdq")
+    return chk
+
+
+def finish_isolation(job: dict, status: str) -> None:
+    """After the worker, whatever its status: save the patch, then apply it to the user's tree when it is safe."""
+    iso = job["isolation"]
+    try:
+        collect_patch(job)
+    except (JobError, OSError) as exc:  # the worktree stays, so nothing is lost
+        iso.update(state="error", error=str(exc)[:500])
+        save_job(job)
+        event("note", f"could not save the job's changes ({exc}); they stay in {iso['path']}", job["id"])
+        return
+    save_job(job)
+    if iso["state"] in ("nothing to apply", "discarded"):
+        discard_worktree(job)
+        return
+    chk = job.get("check")
+    if status != "done":
+        why = f"the job {status}"
+    elif chk and not chk.get("passed"):
+        why = "its check failed"
+    elif iso["outside_edits"]:
+        why = "it edited files outside its Edit paths: " + ", ".join(iso["outside_edits"][:5])
+    elif iso["readonly_wrote"]:
+        why = "a read-only job (Edit: none) wrote files"
+    elif config().get("apply", "auto") != "auto":
+        why = "apply is manual"
+    else:
+        why = ""
+    if why:
+        iso["why"] = why
+        save_job(job)
+        event("note", f"changes wait for the lead: {why} (tribaton diff / apply {job['id']})", job["id"])
+        return
+    try:
+        change_tree(job)
+    except JobError:
+        pass  # change_tree saved the conflict; the user's tree is untouched
 
 
 def overlaps(a: list, b: list) -> list:
@@ -1041,6 +1432,7 @@ def run_job(a) -> int:
     job = {"id": jid, "name": a.name, "project": a.project or wd.name, "tier": a.tier, "kind": a.kind or "",
            "worker": "", "model": "", "status": "queued", "after": [x for x in (a.after or "").split(",") if x], "group": a.group or "",
            "retry_of": a.retry_of or "", "edit": edit_paths(brief),
+           "readonly": bool(re.search(r"^\s*Edit\s*:\s*none\b", brief, re.M | re.I)),
            "created": now(), "started": None, "ended": None, "seconds": 0, "minutes": minutes,
            "tokens": {"input": 0, "output": 0, "total": 0}, "summary": "", "workdir": str(wd), "tries": [],
            "runner_pid": os.getpid()}
@@ -1063,6 +1455,9 @@ def run_job(a) -> int:
             hits = list(JOBS.glob(f"{dep}*/job.json")) if re.fullmatch(r"[\w-]+", dep) else []
             dj = reap(load_json(hits[0], {}) or {}) if len(hits) == 1 else {}
             st = dj.get("status")
+            iso_state = (dj.get("isolation") or {}).get("state")
+            if st in FINAL and iso_state in ("reverted", "discarded"):
+                st = iso_state  # its changes never reached the user's tree: nothing to build on
             if st in FINAL:
                 if st not in ("done", "verified"):  # building on a failed job would waste a worker
                     why = f"dependency {dj.get('name') or dep} did not succeed ({st})"
@@ -1070,7 +1465,14 @@ def run_job(a) -> int:
                     save_job(job)
                     event("end", f"failed: {why}", jid)
                     return 1
-                break
+                if iso_state in (None, "applied", "nothing to apply"):
+                    break
+                # an isolated parent whose patch is not applied yet: build on it only once its changes are in
+                if job.get("waiting_parent") != dj.get("id"):
+                    job["waiting_parent"] = dj.get("id")
+                    save_job(job)
+                    event("note", f"waiting for the lead to apply {dj.get('name') or dep} "
+                                  f"(tribaton apply {dj.get('id')})", jid)
             if st is None and time.time() - t_wait > 120:
                 job.update(status="failed", ended=now(), summary=f"dependency {dep} not found")
                 save_job(job)
@@ -1081,10 +1483,13 @@ def run_job(a) -> int:
             time.sleep(2)
     rules = (ROOT / "rules" / "WORKER_RULES.md").read_text(encoding="utf-8")
     prompt = f"{rules}\n- {{{{SUBAGENTS}}}}\n\n## Your job (hard limit {minutes} min; wrap up at 80%)\n\n{brief}"
+    job.pop("waiting_parent", None)
     tried: set[str] = set()
     head0 = git_head(wd)
     before = git_changes(wd)
     status = "failed"
+    check = check_cmd(brief)
+    run_wd, isolating, fixing, budget_seen = wd, None, False, False
     while True:
         if (JOBS / jid / "stop").exists():
             status = "killed"
@@ -1100,7 +1505,24 @@ def run_job(a) -> int:
             time.sleep(2)
             continue
         job.pop("waiting_for", None)
+        if isolating is None:  # once, when the Edit paths are ours: the worker gets its own copy of the repository
+            isolating = bool(cfg.get("isolate", True))
+            if isolating:
+                try:
+                    run_wd = start_isolation(job, wd)
+                except (JobError, OSError) as exc:
+                    status = "failed"
+                    job["summary"] = f"could not give the job its own worktree: {exc}"[:500]
+                    event("end", "failed: could not set up its own copy of the repository", jid)
+                    break
+                head0, before = git_head(run_wd), git_changes(run_wd)
         cands = pick(a.tier, a.kind or "", a.worker or "", tried, a.effort or "")
+        if not budget_seen:  # say once why Claude is left out today
+            budget_seen = True
+            if any(c["worker"] == "claude" for c in candidates(a.tier, a.kind or "", a.worker or "")) \
+                    and claude_over_budget():
+                event("note", CLAUDE_BUDGET_REASON, jid)
+                job["claude_budget_hit"] = True
         if not cands and a.worker and not job.get("forced_fallback"):
             # the AI the lead asked for is off or resting: keep the work moving on the next fitting AI
             job["forced_fallback"] = True
@@ -1128,8 +1550,14 @@ def run_job(a) -> int:
                 continue
         job.pop("_wait_t", None)
         cands = free
+        if not cands and fixing:  # nobody left to fix the failed check: the job keeps its result, unapplied
+            status = "done"
+            event("note", "no other AI is free to fix the failed check; the result waits for the lead", jid)
+            break
         if not cands:
             status = "failed"
+            if job.get("claude_budget_hit"):
+                job["summary"] = f"{CLAUDE_BUDGET_REASON}; no Gemini or Codex was free"
             job["summary"] = job["summary"] or "no worker available (all missing, signed out, or cooling down)"
             event("end", "no AI was free to take it (all off, signed out or resting)", jid)
             break
@@ -1156,7 +1584,7 @@ def run_job(a) -> int:
         event("start", f"{LABELS[c['worker']]} started ({job['model']}"
                        f"{', effort ' + c['effort'] if c.get('effort') else ''}, {minutes} min limit)", jid)
         t0 = time.time()
-        status, raw = attempt(job, c, prompt.replace("{{SUBAGENTS}}", subagent_text(c)), wd, minutes)
+        status, raw = attempt(job, c, prompt.replace("{{SUBAGENTS}}", subagent_text(c)), run_wd, minutes)
         job["seconds"] = int(time.time() - t0)
         hop["ended"] = now()
         if status == "nostart":
@@ -1176,7 +1604,7 @@ def run_job(a) -> int:
             if mid_quota:
                 hop.update(outcome="no quota", note=why[:200])
                 cool_down(c["worker"], why, jid)
-            done_files = sorted(git_changes(wd) - before)[:40]
+            done_files = sorted(git_changes(run_wd) - before)[:40]
             steps = [s for s in log_text(jid, 0)["text"].splitlines() if s][-12:]
             prompt += (f"\n\n## Continue an unfinished job\n{LABELS[c['worker']]} started this job and stopped "
                        f"({'out of quota' if mid_quota else 'time limit'}). Do not redo finished parts: check them "
@@ -1186,13 +1614,31 @@ def run_job(a) -> int:
                               f"handing the rest to the next AI with what is already done", jid)
             save_job(job)
             continue
+        if status == "done" and check:  # the automatic check from the brief's `Done when:` line
+            try:
+                job["check"] = check_job(job, check, run_wd)
+            except JobError as exc:
+                job["check"] = {"cmd": check, "rc": None, "tail": str(exc)[-1500:], "passed": False}
+            chk = job["check"]
+            event("note", f"check {'passed' if chk['passed'] else 'failed'}: {check} (rc {chk['rc']})", jid)
+            if not chk["passed"] and cfg.get("fix_on_fail", True) and job.setdefault("handoffs", 0) < 2:
+                job["handoffs"] += 1
+                hop["outcome"] = "check failed"
+                fixing, a.worker = True, ""  # the next AI (or tier) fixes it, in the same folder
+                prompt += f"\n\nYour result failed this check: {check} -> {chk['tail'].strip()}. Fix it."
+                event("fallback", f"check failed on {LABELS[c['worker']]}; the next AI fixes it", jid)
+                save_job(job)
+                continue
+            save_job(job)
         break
-    head1 = git_head(wd)
+    head1 = git_head(run_wd)
     if head0 and head1 and head0 != head1:
         event("note", f"WARNING: git HEAD moved during the job (a worker committed?)", jid)
         job["warning"] = "git HEAD moved"
-    # what this job changed: paths that became dirty during it (other jobs in the same folder may add noise)
-    job["changed"] = sorted(git_changes(wd) - before)[:200]
+    if job.get("isolation"):  # save the patch; apply it when it is safe to
+        finish_isolation(job, status)
+    else:  # what this job changed: paths that became dirty during it (other jobs in the same folder may add noise)
+        job["changed"] = sorted(git_changes(wd) - before)[:200]
     job.update(status=status, ended=now(), pid=None)
     save_job(job)
     t = job["tokens"]
@@ -1202,7 +1648,9 @@ def run_job(a) -> int:
     words = {"done": "finished", "failed": "failed", "killed": "was stopped"}
     event("end", f"{words.get(status, status)} in {job['seconds']}s on {LABELS.get(job['worker'], '-')}", jid)
     print(json.dumps({"id": jid, "status": status, "worker": job["worker"], "model": job["model"],
-                      "seconds": job["seconds"], "tokens": t, "out": str(JOBS / jid / "out.txt")}))
+                      "seconds": job["seconds"], "tokens": t, "out": str(JOBS / jid / "out.txt"),
+                      "check": (job.get("check") or {}).get("passed"),
+                      "patch": (job.get("isolation") or {}).get("state")}))
     return 0 if status == "done" else 1
 
 
@@ -1221,8 +1669,15 @@ def cmd_verify(a) -> int:
         note = f"check `{a.cmd}` -> rc {p.returncode}: {((p.stdout or '') + (p.stderr or '')).strip()[-200:]}"
     else:
         ok, note = bool(a.accept), a.reject or "accepted by lead"
-    set_verdict(job, ok, note)
-    print(job["status"], "-", note)
+    if job.get("isolation") and not a.cmd:  # accept applies a waiting patch, reject reverts an applied one
+        try:
+            job = patch_action(job["id"], "accept" if ok else "reject", note)
+        except JobError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    else:
+        set_verdict(job, ok, note)
+    print(job["status"], "-", note + (f" (changes {job['isolation']['state']})" if job.get("isolation") else ""))
     return 0 if ok else 1
 
 
@@ -1281,6 +1736,19 @@ def ledger_rows() -> list:
                 rows.append({"t": p[0], "worker": p[3], "model": p[4], "status": p[5], "seconds": int(p[6] or 0),
                              "tokens": int(p[9] or 0) or int(p[7] or 0) + int(p[8] or 0)})
     return rows
+
+
+def claude_budget() -> dict:
+    """Today's recorded Claude worker tokens against `claude_daily_tokens` (0 = no cap)."""
+    limit = int(config().get("claude_daily_tokens", 2000000) or 0)
+    today = dt.date.today().isoformat()
+    used = sum(r["tokens"] for r in ledger_rows() if r["worker"] == "claude" and r["t"].startswith(today))
+    return {"used": used, "limit": limit}
+
+
+def claude_over_budget() -> bool:
+    b = claude_budget()
+    return b["limit"] > 0 and b["used"] >= b["limit"]
 
 
 def stats() -> dict:
@@ -1515,7 +1983,8 @@ def state() -> dict:
         w = ws.get(wid) or {"available": False, "reason": "not probed yet - run `tribaton doctor`"}
         wl.append({"id": wid, "label": LABELS[wid], "available": bool(w.get("available")) and not cooling(w),
                    "reason": why_failed(w.get("reason", "")) if w.get("reason") else "", "models": w.get("models", [])[:12],
-                   "cooldown_until": w.get("cooldown_until") if cooling(w) else None})
+                   "cooldown_until": w.get("cooldown_until") if cooling(w) else None,
+                   "missing_flags": w.get("missing_flags", [])})
     for j in jobs:
         j["summary"] = plain(j.get("summary", ""))
     return {"now": now(), "lead": config().get("lead", {}), "workers": wl, "jobs": jobs, "events": ev,
@@ -1530,7 +1999,7 @@ def totals(jobs: list, tok: dict) -> dict:
     return {"jobs": len(jobs), "tokens_by_worker": tok,
             "offloaded_tokens": sum(v for k, v in tok.items() if k != lead),  # work the lead's quota did not pay for
             "runs_today": sum(1 for j in jobs if (j.get("created") or "").startswith(today)),
-            "success_rate": round(len(good) / len(final), 2) if final else None}
+            "success_rate": round(len(good) / len(final), 2) if final else None, "claude_budget": claude_budget()}
 
 
 def cmd_status(a) -> int:
@@ -1540,6 +2009,9 @@ def cmd_status(a) -> int:
         return 0
     for w in s["workers"]:
         print(f"{w['label']:7} {'ok ' if w['available'] else 'off'} {w['reason']}")
+    b = s["totals"]["claude_budget"]
+    print(f"Claude worker tokens today: {b['used']:,} of {b['limit']:,}" if b["limit"] else
+          f"Claude worker tokens today: {b['used']:,} (no daily cap)")
     for j in s["jobs"][: a.n]:
         t = j.get("tokens") or {}
         print(f"{j['id']}  {j['status']:9} {j.get('worker') or '-':6} {j.get('model', '')[:24]:24} "
@@ -1588,6 +2060,15 @@ def cmd_show(a) -> int:
         print("changed: " + ", ".join(job["changed"][:20]) + (" ..." if len(job["changed"]) > 20 else ""))
     if job.get("warning"):
         print("WARNING: " + job["warning"])
+    chk = job.get("check")
+    if chk:
+        print(f"check: `{chk['cmd']}` -> {'passed' if chk['passed'] else 'FAILED'} (rc {chk['rc']})"
+              + ("" if chk["passed"] else ": " + " ".join(chk.get("tail", "").split())[-200:]))
+    iso = job.get("isolation")
+    if iso:
+        print(f"changes: {iso.get('state')}" + (f" - {iso['why']}" if iso.get("why") and iso.get("state") == "waiting"
+                                                else "")
+              + (f" (outside Edit: {', '.join(iso['outside_edits'][:5])})" if iso.get("outside_edits") else ""))
     print(report[-3000:])
     return 0
 
@@ -1610,6 +2091,9 @@ def cmd_doctor(a) -> int:
         extra = f" via {w.get('via')}" if w.get("via") else ""
         models = f" - {len(w.get('models', []))} models" if w.get("models") else ""
         print(f"{LABELS[wid]:7} {'OK ' if w['available'] else 'NO '}{extra}{models} {w['reason']}")
+        for flag in w.get("missing_flags", []):
+            print(f"  WARNING: {LABELS[wid]} CLI no longer lists {flag}"
+                  + (" (left out of its command line)" if flag in OPTIONAL_FLAGS else " (required: worker is off)"))
     print(f"state: {HOME}")
     return 0
 
@@ -1864,7 +2348,7 @@ class Handler(BaseHTTPRequestHandler):
         w = re.fullmatch(r"/api/worker/(claude|codex|gemini|all)/reactivate", self.path)
         if w:  # "I switched the account": end the rest now
             return self.reply({"ok": True, "reactivated": reactivate("" if w.group(1) == "all" else w.group(1))})
-        m = re.fullmatch(r"/api/job/([\w-]+)/(stop|retry|verify)", self.path)
+        m = re.fullmatch(r"/api/job/([\w-]+)/(stop|retry|verify|apply|revert)", self.path)
         if not m:
             return self.reply({"error": "unknown action"}, 404)
         try:
@@ -1888,6 +2372,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"ok": True, "id": retry_job(job, worker, bool(body.get("up")))})
         ok = bool(body.get("ok"))
         note = str(body.get("note") or ("accepted in the window" if ok else "rejected in the window"))[:500]
+        if act in ("apply", "revert") or job.get("isolation"):
+            try:
+                job = patch_action(job["id"], act if act != "verify" else "accept" if ok else "reject", note)
+            except JobError as exc:
+                return self.reply({"error": str(exc)}, 409)
+            return self.reply({"ok": True, "state": (job.get("isolation") or {}).get("state")})
         set_verdict(job, ok, note)
         return self.reply({"ok": True})
 
@@ -1905,6 +2395,7 @@ def prune(days: float | None = None, session: str = "", everything: bool = False
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat(timespec="seconds") if days else None
     live = {"running", "queued"}
     removed_jobs, keep_sessions = 0, set()
+    prune_worktrees()
     for f in list(JOBS.glob("*/job.json")) if JOBS.exists() else []:
         j = load_json(f, None)
         if not isinstance(j, dict) or "status" not in j:  # unreadable or half-written: never delete it
@@ -1914,6 +2405,8 @@ def prune(days: float | None = None, session: str = "", everything: bool = False
             keep_sessions.add(j.get("session", ""))
             continue
         when = j.get("ended") or j.get("created") or ""
+        if cutoff and not (everything or session) and (j.get("isolation") or {}).get("state") in ("waiting", "conflict"):
+            continue  # unapplied work is never dropped by age; `clean --session/--all` still removes it
         if everything or (session and j.get("session") == session) or (cutoff and when < cutoff):
             shutil.rmtree(f.parent, ignore_errors=True)
             removed_jobs += 1
@@ -1934,6 +2427,40 @@ def prune(days: float | None = None, session: str = "", everything: bool = False
             lines = [x for x in lines if f'"session": "{session}"' not in x]
         EVENTS.write_text("".join(x + "\n" for x in lines[-2000:]), encoding="utf-8")
     return {"jobs": removed_jobs, "chats": len(gone)}
+
+
+def prune_worktrees() -> int:
+    """Remove worktrees under wt/ whose job has ended (saving its patch first) or is gone; then `git worktree
+    prune`. A running job's worktree is never touched."""
+    if not WORKTREES.is_dir():
+        return 0
+    removed, roots = 0, set()
+    for wt in WORKTREES.iterdir():
+        f = job_path(wt.name)
+        j = reap(load_json(f, None)) if f.exists() else None
+        if isinstance(j, dict) and j.get("status") not in FINAL:
+            continue
+        iso = (j or {}).get("isolation") or {}
+        try:
+            if j and iso.get("path"):
+                if iso.get("state") in ("pending", "error") and iso.get("ready"):
+                    collect_patch(j)  # its runner died before saving the changes
+                    save_job(j)
+                remove_worktree(j)
+                roots.add(iso["root"])
+            else:  # no job left: find the repository from the worktree's .git file
+                m = re.match(r"gitdir:\s*(.+)", (wt / ".git").read_text(encoding="utf-8", errors="replace"))
+                shutil.rmtree(wt, ignore_errors=True)
+                if m:
+                    common = Path(m.group(1).strip()).parent.parent
+                    subprocess.run(["git", "--git-dir", str(common), "worktree", "prune"], capture_output=True,
+                                   stdin=subprocess.DEVNULL, timeout=60)
+            removed += 1
+        except (JobError, OSError, subprocess.SubprocessError) as exc:
+            event("note", f"worktree {wt.name} kept: {exc}"[:300])
+    for root in roots:
+        git(Path(root), "worktree", "prune", required=False)
+    return removed
 
 
 def auto_prune() -> None:
@@ -2149,6 +2676,14 @@ def main(argv=None) -> int:
     vg.add_argument("--accept", action="store_true")
     vg.add_argument("--reject", metavar="REASON")
     v.set_defaults(fn=cmd_verify)
+    for name, what in (("apply", "apply a job's waiting patch to your tree"),
+                       ("revert", "take an applied patch back out (only when it reverses cleanly)")):
+        pa = sub.add_parser(name, help=what)
+        pa.add_argument("id")
+        pa.set_defaults(fn=cmd_patch)
+    df = sub.add_parser("diff", help="a job's patch: stat and the first part of it")
+    df.add_argument("id")
+    df.set_defaults(fn=cmd_diff)
     s = sub.add_parser("status", help="workers and recent jobs")
     s.add_argument("--json", action="store_true")
     s.add_argument("-n", type=int, default=15)

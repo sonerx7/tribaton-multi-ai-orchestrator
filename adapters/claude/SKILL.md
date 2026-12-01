@@ -30,8 +30,11 @@ Claude Code specifics:
 - After `tribaton retry` or `tribaton race` (they return at once), start `tribaton wait <ids>` with
   `run_in_background: true`, so you are told when they end.
 - Write briefs into your scratchpad directory.
+- Put one backticked check command on the `Done when:` line. Use `tribaton show <id>` for the check result and
+  `tribaton diff <id>` to review a Git job's patch. Use `tribaton apply <id>` for a waiting patch.
 - Name the session once per chat: `tribaton session "<topic>"` (your session id is detected).
 - Start Tribaton once per session when you begin delegating: `tribaton on`.
 - At each phase change of your own work run `tribaton step "<phase>"` (not per tool call).
 - Self-contained jobs go through `tribaton run` first (Gemini and Codex save Claude quota). Start one of your own
   Claude subagents (Agent tool) only when the job truly needs this conversation's context, and say why in one line.
+- `tribaton status` shows the daily Claude worker token budget.

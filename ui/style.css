@@ -764,3 +764,42 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .aic.other:not(.has) .aif{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .aic.other{flex-wrap:wrap}
 .otherjob{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mute)}
+
+/* v3: change state of a job (worktree isolation), automatic check, Claude budget, CLI flags */
+.st.iso.muted{color:var(--mute);background:rgba(120,120,128,.1);font-weight:500}
+.btn.sm{font-size:12px;padding:3px 10px;border-radius:8px}
+.twc{display:inline-flex;gap:5px;align-items:center}
+.tw .chkline{font-size:11.5px}
+.dchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.stc{white-space:nowrap}.stc .st+.st{margin-left:5px}
+.hist .sum .chkline{margin-top:3px}
+.chkline{display:flex;align-items:center;gap:6px;font-size:12.5px;min-width:0}
+.chkline .ci{font-weight:700;flex:none}
+.chkline .ct{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.chkline.ok .ci{color:var(--ok)}.chkline.bad .ci,.chkline.bad .ct{color:var(--bad)}
+.chkline.ok .ct{color:var(--mute)}
+.chkline .fix{font-size:11px;padding:1px 7px;flex:none}
+.chkbox{margin-top:14px;display:flex;flex-direction:column;gap:6px}
+.chktail summary{font-size:12.5px;font-weight:500;color:var(--mute)}
+.chktail pre{margin:6px 0 0;max-height:220px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.isobar{margin-top:14px;display:flex;flex-direction:column;gap:8px}
+.isotop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.isohint{font-size:12.5px;color:var(--mute)}
+.isoacts{display:inline-flex;gap:6px;align-items:center}
+.isowarn{font-size:12.5px;color:var(--chk);background:color-mix(in srgb,var(--chk) 10%,transparent);border-radius:9px;padding:6px 10px;line-height:1.4}
+.giso{margin-top:6px;border-top:1px solid var(--line);padding-top:5px;display:flex;flex-direction:column;gap:4px;font-size:11.5px}
+.giso .chkline{font-size:11.5px}
+.gisor{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.gisor .st{font-size:11px;padding:1px 8px}
+.giso .btn.sm{font-size:11px;padding:2px 8px}
+.giso .isowarn{font-size:11px;padding:4px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop{position:fixed;z-index:96;background:var(--panel);border-radius:14px;box-shadow:var(--shadow2);padding:14px 16px;width:min(300px,calc(100vw - 16px));animation:fade .2s var(--ease)}
+.pop p{margin:0;font-size:13.5px;line-height:1.4}
+.pop .acts{justify-content:flex-end;margin-top:12px}
+.budget{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px auto 0;font-size:12.5px;color:var(--mute);position:relative;z-index:2;width:max-content;max-width:100%}
+.bbar{width:120px;height:4px;border-radius:99px;background:var(--line);overflow:hidden;flex:none}
+.bbar i{display:block;height:100%;border-radius:99px;background:var(--ok);transition:width .4s var(--ease)}
+.budget.warn .bbar i{background:var(--chk)}.budget.warn{color:var(--chk)}
+.budget.full .bbar i{background:var(--bad)}.budget.full{color:var(--bad)}
+.flagwarn{flex-basis:100%;font-size:12.5px;color:var(--chk);background:color-mix(in srgb,var(--chk) 10%,transparent);border-radius:9px;padding:7px 11px}
+.gwarn{color:var(--chk);font-size:13px;line-height:1;cursor:help}
