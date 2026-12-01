@@ -93,8 +93,8 @@ flowchart LR
   or when the lead accepts it. Conflicts leave your tree untouched; `tribaton revert <id>` undoes an applied job.
 - **Automatic check** - the brief's `Done when:` command runs by itself after the job; a failing check is handed to
   the next AI to fix, in the same worktree, before anything reaches your files.
-- **Claude budget** - Claude as a worker has a daily token cap (`claude_daily_tokens`); jobs wait for Gemini/Codex
-  instead of spending past it.
+- **Optional Claude budget** - Tribaton only routes work; it does not ration it. If you want a ceiling, set
+  `claude_daily_tokens` and Claude stops being picked as a worker for the day once it is reached (off by default).
 - **Quiet when off** - with `tribaton off` the hooks do nothing at all.
 - **Auto-delegation** - while Tribaton is on, a Claude lead that tries to start its own subagent for a
   self-contained job is redirected to Gemini/Codex through `tribaton run` (a hook, no tokens). Lookups and helpers

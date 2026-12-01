@@ -23,7 +23,7 @@
   "isolate": true,
   "apply": "auto",
   "fix_on_fail": true,
-  "claude_daily_tokens": 2000000,
+  "claude_daily_tokens": 0,
   "tiers": {
     "light": [
       {

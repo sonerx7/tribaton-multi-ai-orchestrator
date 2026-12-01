@@ -36,7 +36,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.0.1"
+VERSION = "3.0.2"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -175,7 +175,7 @@ def settings() -> dict:
     raw = load_json(SETTINGS, {})
     speed = raw.get("speed") if raw.get("speed") in SPEEDS else "normal"
     # auto_delegate: while Tribaton is on, the lead's self-contained Claude subagents are sent to Gemini/Codex
-    out = {"speed": speed, "workers": {}, "auto_delegate": bool(raw.get("auto_delegate", True))}
+    out = {"speed": speed, "workers": {}, "auto_delegate": bool(raw.get("auto_delegate", False))}  # the lead decides by default
     for wid in WORKER_IDS:
         w = dict(SPEEDS[speed])
         w.update({k: v for k, v in (raw.get("workers", {}).get(wid) or {}).items() if k in w})
@@ -1783,7 +1783,7 @@ def ledger_rows() -> list:
 
 def claude_budget() -> dict:
     """Today's recorded Claude worker tokens against `claude_daily_tokens` (0 = no cap)."""
-    limit = int(config().get("claude_daily_tokens", 2000000) or 0)
+    limit = int(config().get("claude_daily_tokens", 0) or 0)  # off unless the user sets a cap
     today = dt.date.today().isoformat()
     used = sum(r["tokens"] for r in ledger_rows() if r["worker"] == "claude" and r["t"].startswith(today))
     return {"used": used, "limit": limit}

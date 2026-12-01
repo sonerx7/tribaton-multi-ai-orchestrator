@@ -198,6 +198,8 @@ class E2E(unittest.TestCase):
         t.load_json = lambda p, default: workers if p == t.WORKERS else orig(p, default)
         try:
             job = {"tool_input": {"description": "Refactor the router", "subagent_type": "general-purpose"}}
+            self.assertFalse(t.should_redirect(job))  # off by default: the lead decides
+            t.save_json(t.SETTINGS, {"auto_delegate": True})
             self.assertTrue(t.should_redirect(job))
             self.assertFalse(t.should_redirect({"tool_input": {"description": "context: our plan"}}))
             self.assertFalse(t.should_redirect({"tool_input": {"description": "x", "subagent_type": "Explore"}}))

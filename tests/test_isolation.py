@@ -208,6 +208,8 @@ class Isolation(Base):
 
 class Budget(Base):
     def test_budget_blocks_claude(self):
+        # the cap is off by default: the user sets one
+        (self.home / "routing.json").write_text(json.dumps({"claude_daily_tokens": 2000000}), encoding="utf-8")
         today = dt.datetime.now().isoformat(timespec="seconds")
         (self.home / "ledger.tsv").write_text(
             "\t".join([today, "p", "big", "claude", "opus", "done", "60", "1500000", "500000", "2000000"]) + "\n",
