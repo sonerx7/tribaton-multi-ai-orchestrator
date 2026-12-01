@@ -36,7 +36,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.6.1"
+VERSION = "3.0.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -45,6 +45,7 @@ LEDGER = HOME / "ledger.tsv"
 WORKERS = HOME / "workers.json"
 SETTINGS = HOME / "settings.json"
 SESSIONS = HOME / "sessions.json"
+ON_FLAG = HOME / "on"  # exists while Tribaton is on: hooks check this file (instant) and do nothing when it is off
 IGNORED = HOME / "ignored.json"  # chats removed from Tribaton that must not come back (the chat itself is untouched)
 
 
@@ -511,7 +512,14 @@ def cooling(w: dict) -> bool:
 
 
 def why_failed(raw: str) -> str:
-    """One readable line for a worker that could not start: the error field of a JSON reply, else the last line."""
+    """One readable line for a worker that could not start: the error field of a JSON reply, else the last line.
+    A quota / sign-in error near the end wins over trailing noise (Codex prints 'tokens used' after its error)."""
+    tail = raw.strip().splitlines()[-40:]
+    for line in reversed(tail):
+        s = line.strip()
+        # only real error lines (never the worker's own words, which may mention "rate limit")
+        if s and QUOTA_RE.search(s) and (s.lower().startswith("error") or '"error"' in s or '"is_error": true' in s):
+            return re.sub(r"^error:\s*", "", s, flags=re.I)[:300]
     for line in reversed(raw.strip().splitlines()):
         line = line.strip()
         if line.startswith("{"):
@@ -532,6 +540,18 @@ def cool_down(wid: str, why: str, job: str = "") -> None:
     reset = re.search(r"resets? in (?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", why, re.I)  # the CLI says when quota returns
     if reset and (reset.group(1) or reset.group(2)):
         mins = max(mins, int(reset.group(1) or 0) * 60 + int(reset.group(2) or 0))
+    # Codex says "try again at Dec 3rd, 2026 6:09 PM": rest until then instead of failing every 30 minutes
+    at = re.search(r"try again at (\w{3})\w* (\d{1,2})(?:st|nd|rd|th)?,? (\d{4}),? (\d{1,2}):(\d{2}) ?([AP]M)?", why,
+                   re.I)
+    if at:
+        try:
+            month = dt.datetime.strptime(at.group(1)[:3].title(), "%b").month
+            hour = int(at.group(4)) % 12 + (12 if (at.group(6) or "").upper() == "PM" else 0) \
+                if at.group(6) else int(at.group(4))
+            when = dt.datetime(int(at.group(3)), month, int(at.group(2)), hour, int(at.group(5)))
+            mins = max(mins, int((when - dt.datetime.now()).total_seconds() // 60) + 1)
+        except ValueError:
+            pass
     with file_lock(WORKERS):
         data = load_json(WORKERS, {})
         data.setdefault(wid, {})["cooldown_until"] = (dt.datetime.now() + dt.timedelta(minutes=mins)).isoformat(
@@ -1265,6 +1285,9 @@ def finish_isolation(job: dict, status: str) -> None:
         why = "it edited files outside its Edit paths: " + ", ".join(iso["outside_edits"][:5])
     elif iso["readonly_wrote"]:
         why = "a read-only job (Edit: none) wrote files"
+    elif not job.get("edit") and not (chk and chk.get("passed")):
+        # no Edit line means no scope to check against: only a passing check may let it in by itself
+        why = "its brief has no Edit line and no passing check"
     elif config().get("apply", "auto") != "auto":
         why = "apply is manual"
     else:
@@ -1379,7 +1402,9 @@ def find_earlier_try(job: dict, brief: str) -> str:
     for j in all_jobs(400):
         if j.get("id") == job["id"] or j.get("session") != job.get("session"):
             continue
-        if (j.get("created") or "") >= (job.get("created") or "9999"):  # only an earlier job can be the one retried
+        # only an earlier job can be the one retried (times are to the second: the same second still counts, since
+        # only jobs that already ended unsuccessfully are candidates)
+        if (j.get("created") or "") > (job.get("created") or "9999"):
             continue
         if j.get("status") not in ("failed", "killed", "rejected"):
             continue
@@ -1487,7 +1512,7 @@ def run_job(a) -> int:
     tried: set[str] = set()
     head0 = git_head(wd)
     before = git_changes(wd)
-    status = "failed"
+    status, raw = "failed", ""  # raw: the last worker output, for the failure reason
     check = check_cmd(brief)
     run_wd, isolating, fixing, budget_seen = wd, None, False, False
     while True:
@@ -1639,6 +1664,9 @@ def run_job(a) -> int:
         finish_isolation(job, status)
     else:  # what this job changed: paths that became dirty during it (other jobs in the same folder may add noise)
         job["changed"] = sorted(git_changes(wd) - before)[:200]
+    if status in ("failed", "killed") and not plain(job.get("summary", "")).strip():
+        # the worker left no report (it stopped on an error): keep the reason so nobody sees an empty failure
+        job["summary"] = why_failed(raw) or f"{status} without a report"
     job.update(status=status, ended=now(), pid=None)
     save_job(job)
     t = job["tokens"]
@@ -2162,7 +2190,7 @@ def should_redirect(d: dict) -> bool:
         if not any(w.get("available") and not cooling(w) for k, w in load_json(WORKERS, {}).items()
                    if k in ("codex", "gemini") and isinstance(w, dict)):
             return False  # no Gemini or Codex free: let the lead use its own helper
-        return port_open(PORT)
+        return ON_FLAG.exists()
     except Exception:
         return False  # never block the lead by mistake
 
@@ -2175,6 +2203,8 @@ def cmd_hook(a) -> int:
     Reads the hook's JSON on stdin; always exits 0 and prints nothing, so it can never disturb the chat.
     Only actions that change things are recorded (edits, commands, helpers); reads and searches are skipped, and a
     repeat of the same action within a minute only refreshes its time."""
+    if not ON_FLAG.exists():  # Tribaton is off: touch nothing, cost nothing
+        return 0
     try:
         # read bytes as UTF-8: the console code page would turn Turkish letters into "Ä±"
         d = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") or "{}")
@@ -2544,6 +2574,7 @@ def cmd_on(a) -> int:
     a.stop, a.browser = False, a.browser
     a.no_window = not getattr(a, "open", False)
     cmd_ui(a)
+    ON_FLAG.write_text(now(), encoding="utf-8")  # hooks start tracking and auto-delegating
     st = settings()
     print(f"Tribaton is ON  ->  http://127.0.0.1:{a.port}/")
     for wid, w in ws.items():
@@ -2555,6 +2586,7 @@ def cmd_on(a) -> int:
 def cmd_off(a) -> int:
     """Stop the window server. Running jobs finish on their own; `tribaton stop <id>` stops one."""
     running = [j for j in all_jobs() if j.get("status") == "running"]
+    ON_FLAG.unlink(missing_ok=True)  # hooks go quiet at once
     a.stop = True
     cmd_ui(a)
     print("Tribaton is OFF" + (f" ({len(running)} job(s) still running; they finish on their own)" if running else ""))

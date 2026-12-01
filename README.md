@@ -88,6 +88,14 @@ flowchart LR
 - **Speed modes and subagents** - `normal` (each worker alone), `fast` (workers split jobs with their own subagents
   and run more jobs at once), `auto` (each worker decides); per-AI subagent mode, subagent cap and parallel-job cap,
   from the CLI or the window's Settings tab.
+- **Workers never touch your files directly** - in a git project every job runs in its own git worktree; its
+  changes come back as a patch that is applied only when it is safe (check passed, stayed inside its `Edit:` paths)
+  or when the lead accepts it. Conflicts leave your tree untouched; `tribaton revert <id>` undoes an applied job.
+- **Automatic check** - the brief's `Done when:` command runs by itself after the job; a failing check is handed to
+  the next AI to fix, in the same worktree, before anything reaches your files.
+- **Claude budget** - Claude as a worker has a daily token cap (`claude_daily_tokens`); jobs wait for Gemini/Codex
+  instead of spending past it.
+- **Quiet when off** - with `tribaton off` the hooks do nothing at all.
 - **Auto-delegation** - while Tribaton is on, a Claude lead that tries to start its own subagent for a
   self-contained job is redirected to Gemini/Codex through `tribaton run` (a hook, no tokens). Lookups and helpers
   that need the chat's context (`context:` in their description) still run. Switch: Settings > Auto-delegate.

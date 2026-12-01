@@ -140,6 +140,7 @@ class E2E(unittest.TestCase):
         p1.wait(timeout=30)
 
     def test_hook_records_the_leads_own_work(self):
+        (self.home / "on").write_text("x")  # hooks only work while Tribaton is on
         def hook(payload):
             return subprocess.run([sys.executable, str(ROOT / "tribaton.py"), "hook"], input=json.dumps(payload),
                                   env=self.env, capture_output=True, text=True, timeout=30)
@@ -189,7 +190,8 @@ class E2E(unittest.TestCase):
 
     def test_lead_subagent_is_redirected_only_when_it_should_be(self):
         import tribaton as t
-        t.port_open = lambda port: True  # pretend `tribaton on`
+        t.ON_FLAG.parent.mkdir(parents=True, exist_ok=True)
+        t.ON_FLAG.write_text("x")  # pretend `tribaton on`
         t.load_json_orig = t.load_json
         workers = {"gemini": {"available": True}, "codex": {"available": False}}
         orig = t.load_json
@@ -225,6 +227,13 @@ class E2E(unittest.TestCase):
         self.run_cli("stop", "t-g2", env=env)
         p1.wait(timeout=30)
         p2.wait(timeout=30)
+
+    def test_hook_does_nothing_while_tribaton_is_off(self):
+        payload = {"session_id": "off1", "hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": "x"}
+        p = subprocess.run([sys.executable, str(ROOT / "tribaton.py"), "hook"], input=json.dumps(payload),
+                           env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        self.assertFalse((self.home / "sessions.json").exists())
 
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
