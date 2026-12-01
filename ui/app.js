@@ -83,6 +83,8 @@ const ICON = {
   wait: "M12 7v5l3 2 M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
   stop: "M7 7h10v10H7z",
   eye: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  chev: "M9 6l6 6-6 6",
   eyeoff: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z M4 4l16 16",
   more: "M6 12h.01 M12 12h.01 M18 12h.01",
   build: "M4 20h16 M6 20v-8h12v8 M9 12V8h6v4 M12 4v4",
@@ -377,7 +379,13 @@ const HID = (() => { try { return JSON.parse(localStorage.getItem("tb_hidden") |
 const saveHid = () => { try { localStorage.setItem("tb_hidden", JSON.stringify(HID)); } catch (e) {} };
 const working = x => !!(x.running || x.queued || isBusy(x));
 const lastAct = x => Math.max(tms(x.doing_t) || 0, tms(x.step_t) || 0, tms(x.last) || 0);
-function isHidden(x) { return !!HID[x.id]; } // hidden stays hidden; new activity only marks the eye button
+const HIDP = (() => { try { return JSON.parse(localStorage.getItem("tb_hidproj") || "{}") || {}; } catch (e) { return {}; } })(); // hidden project folders (hides their future chats too)
+const OPENP = (() => { try { return JSON.parse(localStorage.getItem("tb_projopen") || "{}") || {}; } catch (e) { return {}; } })(); // explicit open/closed per project
+const saveProj = () => { try { localStorage.setItem("tb_hidproj", JSON.stringify(HIDP)); localStorage.setItem("tb_projopen", JSON.stringify(OPENP)); } catch (e) {} };
+const projKey = x => projName(x) || "—";
+function isHidden(x) { return !!HID[x.id] || !!HIDP[projKey(x)]; } // hidden stays hidden; new activity only marks the eye button
+function hideProject(k) { HIDP[k] = Date.now(); saveProj(); S.session = S.session && sessionsAll().some(y => y.id === S.session) ? S.session : ""; $("side").dataset.sig = ""; render(); }
+function unhideProject(k) { delete HIDP[k]; saveProj(); $("side").dataset.sig = ""; render(); }
 function hideChats(ids) { ids.forEach(id => { HID[id] = Date.now(); if (S.session === id) S.session = ""; }); saveHid(); $("side").dataset.sig = ""; render(); }
 function unhide(id) { delete HID[id]; saveHid(); $("side").dataset.sig = ""; render(); }
 function sideMenu(e, x) {
@@ -511,7 +519,7 @@ function budgetLine() {
 function renderSide() {
   const side = $("side"), ss = (S.raw && S.raw.sessions) || sessionsAll(); // the sidebar sees hidden chats too
   if (S.session && ss.length && !ss.some(x => x.id === S.session)) S.session = "";
-  const sig = JSON.stringify([LANG, S.session, S.showHidden, S.showEarlier, S.groupProj, S.closedProj, S.sortRecent, SEEN, HID, ss.map(x => (x.helpers || []).filter(y => !y.done).length), ss.map(x => [x.id, x.title, x.running, x.queued, x.failed, x.step, x.doing, isBusy(x), ago(x.doing_t || x.step_t || x.last)])]);
+  const sig = JSON.stringify([LANG, S.session, S.showHidden, S.showEarlier, S.flat, OPENP, S.sortRecent, SEEN, HID, HIDP, ss.map(x => (x.helpers || []).filter(y => !y.done).length), ss.map(x => [x.id, x.title, x.running, x.queued, x.failed, x.step, x.doing, isBusy(x), ago(x.doing_t || x.step_t || x.last)])]);
   if (side.dataset.sig === sig) return; side.dataset.sig = sig; side.textContent = "";
   side.appendChild(h("div", "shead", T("chats")));
   const run = jobsAll().filter(j => j.status === "running").length;
@@ -525,7 +533,7 @@ function renderSide() {
     const badge = x.running ? T("runningN", x.running) : x.queued ? T("waitingN", x.queued) : solo ? T("soloSide") : "";
     r.title = [sessTitle(x), x.project, wname(x.lead), x.app].filter(Boolean).join(" · ") + (x.failed ? " · " + T("problemsN", x.failed) : "");
     const doing = (x.doing ? [plain(x.doing), ago(x.doing_t)] : x.step ? [cut(x.step, 60), ago(x.step_t || x.last)] : [x.app, ago(x.last)]).filter(Boolean).join(" · ");
-    const p1 = projName(x) || chatName(x) || x.id, p2 = projName(x) && chatName(x) !== projName(x) ? chatName(x) : "";
+    const p1 = !S.flat ? (chatName(x) || projName(x) || x.id) : (projName(x) || chatName(x) || x.id), p2 = S.flat && projName(x) && chatName(x) !== projName(x) ? chatName(x) : ""; // in a folder the project name is redundant
     if (lastAct(x) > (SEEN[x.id] || 0) && S.session !== x.id) r.appendChild(h("i", "snew"));
     const nh = (x.helpers || []).filter(y => !y.done).length;
     r.append(dot, h("span", "stx", null, [h("b", "", p1), p2 ? h("span", "scn", p2) : null, h("span", "sdo", (nh ? T("helpersRun", nh) + " · " : "") + doing)])); r.title = sessFull(x) + (doing ? "\n" + doing : "");
@@ -540,13 +548,24 @@ function renderSide() {
   const sorted = S.sortRecent ? ss.slice().sort((a, b) => lastAct(b) - lastAct(a)) : ss.slice().sort((a, b) => SORD.indexOf(a.id) - SORD.indexOf(b.id)), hid = sorted.filter(isHidden), vis = sorted.filter(x => S.showHidden || !isHidden(x));
   const recent = vis.filter(x => working(x) || nowMs() - lastAct(x) < 12 * 3600000), earlier = vis.filter(x => !recent.includes(x));
   const put = x => side.appendChild(row(x, isHidden(x) ? "hid" : ""));
-  if (S.groupProj) { // grouped by project folder, collapsible
-    const groups = {}; recent.forEach(x => { const k = projName(x) || "—"; (groups[k] = groups[k] || []).push(x); });
-    Object.keys(groups).forEach(k => { const open = !(S.closedProj || {})[k];
-      side.appendChild(btn("sproj", (open ? "▾ " : "▸ ") + k + "  · " + groups[k].length, () => { S.closedProj = S.closedProj || {}; S.closedProj[k] = open; $("side").dataset.sig = ""; render(); }));
-      if (open) groups[k].forEach(put); });
+  if (!S.flat) { // default: collapsible project folders
+    const groups = {}; vis.forEach(x => { const k = projKey(x); (groups[k] = groups[k] || []).push(x); });
+    Object.keys(groups).forEach(k => {
+      const g = groups[k], nrun = g.filter(working).length, hp = !!HIDP[k], open = k in OPENP ? !!OPENP[k] : nrun > 0;
+      const fr = h("div", "sfolder" + (open ? " open" : "") + (hp ? " hid" : ""));
+      fr.tabIndex = 0; fr.setAttribute("role", "button"); fr.title = k;
+      const tog = () => { OPENP[k] = !open; saveProj(); $("side").dataset.sig = ""; render(); };
+      fr.onclick = tog; fr.onkeydown = e => { if (e.key === "Enter") tog(); };
+      const hb = btn("sfx", null, e => { e.stopPropagation(); hp ? unhideProject(k) : hideProject(k); }, hp ? T("unhideProj") : T("hideProj")); hb.appendChild(icon(hp ? "eye" : "eyeoff"));
+      fr.oncontextmenu = e => { e.preventDefault(); closeMenu(); const m = h("div", "cmenu"); m.id = "cmenu"; m.appendChild(btn("mi", hp ? T("unhideProj") : T("hideProj"), () => { closeMenu(); hp ? unhideProject(k) : hideProject(k); })); Object.assign(m.style, { left: Math.min(e.clientX, innerWidth - 220) + "px", top: e.clientY + "px" }); document.body.appendChild(m); setTimeout(() => addEventListener("click", closeMenu, { once: true }), 0); };
+      fr.append(icon("chev", "schev"), icon("folder", "sfico"), h("b", "sfn", k), h("span", "sfc", String(g.length)));
+      if (nrun) fr.appendChild(h("span", "sbad2 run", String(nrun)));
+      fr.appendChild(hb);
+      side.appendChild(fr);
+      if (open) g.forEach(put);
+    });
   } else recent.forEach(put);
-  if (earlier.length) {
+  if (S.flat && earlier.length) {
     side.appendChild(btn("sfold", (S.showEarlier ? "▾ " : "▸ ") + T("earlierN", earlier.length), () => { S.showEarlier = !S.showEarlier; render(); }));
     if (S.showEarlier) earlier.forEach(put);
   }
@@ -560,7 +579,7 @@ function renderSide() {
     const idle = vis.filter(x => !working(x) && !isHidden(x));
     if (idle.length) m.appendChild(btn("mi", T("clearFinished"), () => { closeMenu(); hideChats(idle.map(x => x.id)); }));
     m.appendChild(btn("mi", (S.sortRecent ? "✓ " : "") + T("sortRecent"), () => { closeMenu(); S.sortRecent = !S.sortRecent; try { localStorage.setItem("tb_sortrecent", S.sortRecent ? "1" : "0"); } catch (e) {} $("side").dataset.sig = ""; render(); }));
-    m.appendChild(btn("mi", (S.groupProj ? "✓ " : "") + T("groupProj"), () => { closeMenu(); S.groupProj = !S.groupProj; try { localStorage.setItem("tb_groupproj", S.groupProj ? "1" : "0"); } catch (e) {} $("side").dataset.sig = ""; render(); }));
+    m.appendChild(btn("mi", (S.flat ? "✓ " : "") + T("flatList"), () => { closeMenu(); S.flat = !S.flat; try { localStorage.setItem("tb_flat", S.flat ? "1" : "0"); } catch (e) {} $("side").dataset.sig = ""; render(); }));
     m.appendChild(btn("mi", T("clearHist"), () => { closeMenu(); sheet(T("clearHistT"), [[T("c7"), T("c7D"), () => cleanUp({ days: 7 })], [T("c1"), T("c1D"), () => cleanUp({ days: 1 })], [T("cAll"), T("cAllD"), () => cleanUp({ all: true })]]); }));
     Object.assign(m.style, { left: r.left + "px", top: Math.max(8, r.top - 8 - 90) + "px" });
     document.body.appendChild(m); setTimeout(() => addEventListener("click", closeMenu, { once: true }), 0);
@@ -1815,7 +1834,7 @@ async function selfTest() {
   tab = OLD_TAB[tab] || tab;
   S.tab = TABS.includes(tab) ? tab : "flow";
   document.documentElement.lang = LANG;
-  try { S.sortRecent = localStorage.getItem("tb_sortrecent") === "1"; S.groupProj = localStorage.getItem("tb_groupproj") === "1"; S.showHidden = localStorage.getItem("tb_showhid") === "1"; S.session = localStorage.getItem("tb_session") || ""; S.side = localStorage.getItem("tb_side") !== "0"; } catch (e) {}
+  try { S.sortRecent = localStorage.getItem("tb_sortrecent") === "1"; S.flat = localStorage.getItem("tb_flat") === "1"; S.showHidden = localStorage.getItem("tb_showhid") === "1"; S.session = localStorage.getItem("tb_session") || ""; S.side = localStorage.getItem("tb_side") !== "0"; } catch (e) {}
   if (q.get("session") != null) S.session = q.get("session");
   if (q.get("side") != null) { S.side = q.get("side") !== "0"; S.sideOpen = q.get("side") === "1"; }
   try { S.notif = "Notification" in window && Notification.permission === "granted"; } catch (e) { S.notif = false; }
