@@ -572,11 +572,19 @@ function updateFlow(stage) {
   // AI cards: state + idle facts
   workersAll().forEach(w => {
     const card = stage.querySelector('.aic[data-w="' + w.id + '"]'); if (!card) return;
-    const mine = run.filter(j => j.worker === w.id), st = workerState(w, mine.length);
-    card.className = "aic " + st.k; card.querySelector(".aih b").textContent = (w.label || w.id) + (mine[0] && modelLine(mine[0]) ? " \u00b7 " + modelLine(mine[0]) : ""); card.querySelector(".swt").textContent = st.k === "free" && w.id === ln && isBusy(leadChat()) ? T("notWorker") : st.t;
-    const foot = card.querySelector(".aif"), sig = JSON.stringify([LANG, st.k, w.reason, w.cooldown_until, mine.length, jobs.filter(j => j.worker === w.id).map(j => j.id + j.status)]);
+    const mine = run.filter(j => j.worker === w.id), shown = new Set(jobs.map(j => j.id));
+    const elsewhere = ((S.raw && S.raw.jobs) || []).filter(j => j.status === "running" && j.worker === w.id && !shown.has(j.id));
+    const st = workerState(w, mine.length + elsewhere.length);
+    card.className = "aic " + st.k + (!mine.length && elsewhere.length ? " other" : ""); card.querySelector(".aih b").textContent = (w.label || w.id) + (mine[0] && modelLine(mine[0]) ? " \u00b7 " + modelLine(mine[0]) : ""); card.querySelector(".swt").textContent = st.k === "free" && w.id === ln && isBusy(leadChat()) ? T("notWorker") : st.t;
+    const foot = card.querySelector(".aif"), sig = JSON.stringify([LANG, st.k, w.reason, w.cooldown_until, mine.length, elsewhere.map(j => j.id), jobs.filter(j => j.worker === w.id).map(j => j.id + j.status)]);
     if (foot.dataset.sig === sig) return; foot.dataset.sig = sig; foot.textContent = "";
     if (mine.length) return;
+    if (elsewhere.length) { // no details from another chat (it may be hidden): where, and how far along
+      elsewhere.forEach(j => { const ses = ((S.raw && S.raw.sessions) || []).find(x => x.id === j.session), hid = ses && isHidden(ses);
+        const t = hid ? T("otherChat0") : T("otherChat", [ses ? projName(ses) || chatName(ses) : j.project, j.name].filter(Boolean).join(" · "));
+        const r = h("div", "otherjob", null, [ring(j, 18), h("span", "", t)]); r.style.setProperty("--c", wcol(w.id)); foot.appendChild(r); });
+      return;
+    }
     if (st.k === "cool") foot.append(h("div", "av2 cool", T("outSub")), btn("btn subtle react", T("reactShort"), () => reactivate(w.id), T("reactD")));
     const mineAll = jobsAll().filter(j => j.worker === w.id && FINAL.includes(j.status)).sort((a, b) => String(b.ended || b.started).localeCompare(String(a.ended || a.started)));
     const last = mineAll[0];

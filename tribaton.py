@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.6.0"
+VERSION = "2.6.1"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -1112,6 +1112,21 @@ def run_job(a) -> int:
         if cands and not free:  # every fitting worker is at its parallel limit: wait for a slot
             time.sleep(2)
             continue
+        # Only Claude is free but a cheaper AI is just busy (not out of quota): wait for it a while instead of
+        # paying Claude prices (a heavy job once fell to Opus for 937k tokens while Gemini was busy for 4 minutes).
+        busy_cheaper = [c for c in cands if c not in free and c["worker"] != "claude"]
+        limit = float(cfg.get("wait_for_cheaper_min", 10)) * 60
+        if free and free[0]["worker"] == "claude" and busy_cheaper and not a.worker:
+            waited = time.time() - job.setdefault("_wait_t", time.time())
+            if waited < limit:
+                if not job.get("waiting_cheaper"):
+                    job["waiting_cheaper"] = True
+                    save_job(job)
+                    event("note", f"waiting for {LABELS[busy_cheaper[0]['worker']]} (busy) instead of Claude, "
+                                  f"up to {int(limit // 60)} min", jid)
+                time.sleep(3)
+                continue
+        job.pop("_wait_t", None)
         cands = free
         if not cands:
             status = "failed"

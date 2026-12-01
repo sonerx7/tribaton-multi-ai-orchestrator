@@ -50,6 +50,7 @@ const I18N = {
     groupProj:"Group chats by project",
     sortRecent:"Sort by recent activity", helpersRun:"{0} helpers", moreN:"+{0} more",
     autoDel:"Auto-delegate to Gemini/Codex", autoDelD:"While Tribaton is on, a Claude lead's self-contained helper jobs go to the worker AIs instead of Claude subagents. Lookups and helpers that need the chat's context still run.", autoDelOn:"auto-delegate on",
+    otherChat:"Working for another chat · {0}", otherChat0:"Working for another chat",
     langBtn:"TR"
   },
   tr: {
@@ -101,6 +102,7 @@ const I18N = {
     groupProj:"Sohbetleri projeye göre grupla",
     sortRecent:"Son etkinliğe göre sırala", helpersRun:"{0} yardımcı", moreN:"+{0} daha",
     autoDel:"Gemini/Codex'e otomatik devret", autoDelD:"Tribaton açıkken Claude liderin kendi başına yapılabilen yardımcı işleri Claude alt ajanları yerine işçi AI'lara gider. Arama ve sohbetin bağlamına ihtiyaç duyan yardımcılar yine çalışır.", autoDelOn:"otomatik devir açık",
+    otherChat:"Başka bir sohbette çalışıyor · {0}", otherChat0:"Başka bir sohbette çalışıyor",
     langBtn:"EN"
   }
 };

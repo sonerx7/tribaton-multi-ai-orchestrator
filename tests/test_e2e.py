@@ -204,6 +204,28 @@ class E2E(unittest.TestCase):
         finally:
             t.load_json = orig
 
+    def test_waits_for_busy_cheaper_ai_instead_of_claude(self):
+        env = dict(self.env, TRIBATON_BIN_AGY=fake("slow"), TRIBATON_BIN_CLAUDE=fake("claude_ok"))
+        p1 = self.run_cli("run", "g1", "--tier", "light", "--worker", "gemini", "--text", "Goal: x", "--id", "t-g1",
+                          "--workdir", str(self.work), env=env, wait=False)
+        for _ in range(100):
+            if (self.home / "jobs" / "t-g1" / "job.json").exists() and self.job("t-g1")["status"] == "running":
+                break
+            time.sleep(0.1)
+        p2 = self.run_cli("run", "g2", "--tier", "light", "--text", "Goal: y", "--id", "t-g2",
+                          "--workdir", str(self.work), env=env, wait=False)
+        time.sleep(4)
+        self.assertEqual(self.job("t-g2")["status"], "queued")  # Claude is free, but Gemini is only busy
+        self.run_cli("stop", "t-g1", env=env)
+        for _ in range(100):
+            if self.job("t-g2").get("worker") == "gemini":
+                break
+            time.sleep(0.2)
+        self.assertEqual(self.job("t-g2")["worker"], "gemini")
+        self.run_cli("stop", "t-g2", env=env)
+        p1.wait(timeout=30)
+        p2.wait(timeout=30)
+
     def test_worker_cannot_start_jobs(self):
         env = dict(self.env, TRIBATON_WORKER="job-1")
         p = self.run_cli("run", "nested", "--tier", "light", "--text", "x", "--workdir", str(self.work), env=env)

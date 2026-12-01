@@ -761,3 +761,6 @@ body.tab-tl #v-timeline.on{overflow:hidden}
 .switch.on{background:var(--ok)}
 .switch.on i{transform:translateX(18px)}
 .autochip{margin-left:8px;font-size:11px;font-weight:600;color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent);border-radius:99px;padding:1px 8px;vertical-align:middle}
+.aic.other:not(.has) .aif{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.aic.other{flex-wrap:wrap}
+.otherjob{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mute)}
