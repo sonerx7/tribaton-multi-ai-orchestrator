@@ -27,6 +27,7 @@ def writes(**files) -> str:  # a Claude fake that writes these files in its work
 class Base(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
+        (self.home / "routing.json").write_text(json.dumps({"use_git": True}), encoding="utf-8")  # isolation is opt-in
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
         (self.home / "workers.json").write_text(json.dumps({
             "claude": {"available": True, "checked": now, "via": "cli"},
@@ -51,6 +52,7 @@ class Base(unittest.TestCase):
         return f.read_text(encoding="utf-8") if f.exists() else ""
 
     def config(self, **values):
+        values.setdefault("use_git", True)  # these tests are about the opt-in git isolation
         (self.home / "routing.json").write_text(json.dumps(values), encoding="utf-8")
 
 
@@ -92,7 +94,7 @@ class Isolation(Base):
         brief = "Goal: x\nEdit: new.txt\nDone when: `python -c \"open('new.txt')\"` passes"
         p = self.run_job("t-iso", brief, writes(**{"new.txt": "hello\n"}))
         job = self.job("t-iso")
-        self.assertEqual(job["status"], "done", p.stdout + p.stderr)
+        self.assertEqual(job["status"], "verified", p.stdout + p.stderr)  # its check passed
         self.assertTrue(job["check"]["passed"], job["check"])
         iso = job["isolation"]
         self.assertEqual((iso["state"], iso["outside_edits"], iso["readonly_wrote"]), ("applied", [], False))
@@ -209,7 +211,8 @@ class Isolation(Base):
 class Budget(Base):
     def test_budget_blocks_claude(self):
         # the cap is off by default: the user sets one
-        (self.home / "routing.json").write_text(json.dumps({"claude_daily_tokens": 2000000}), encoding="utf-8")
+        (self.home / "routing.json").write_text(json.dumps({"claude_daily_tokens": 2000000, "use_git": True}),
+                                                encoding="utf-8")
         today = dt.datetime.now().isoformat(timespec="seconds")
         (self.home / "ledger.tsv").write_text(
             "\t".join([today, "p", "big", "claude", "opus", "done", "60", "1500000", "500000", "2000000"]) + "\n",

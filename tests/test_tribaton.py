@@ -49,7 +49,7 @@ class Effort(unittest.TestCase):
 
     def test_tiers_carry_effort_and_cheaper_subagents(self):
         heavy = [c for c in tribaton.candidates("heavy") if c["worker"] == "claude"][0]
-        self.assertEqual((heavy["effort"], heavy["subagent_model"]), ("high", "sonnet"))
+        self.assertEqual((heavy["effort"], heavy["subagent_model"]), ("high", "haiku"))
 
 
 class Parsing(unittest.TestCase):

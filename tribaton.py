@@ -36,7 +36,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.0.3"
+VERSION = "3.0.4"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -322,8 +322,16 @@ def sessions(jobs: list) -> list:
     return sorted(rows.values(), key=lambda r: r.get("last") or "", reverse=True)
 
 
+def use_git() -> bool:
+    """Tribaton runs no git command in the user's projects unless `use_git` is true in routing.json (off by
+    default): no worktrees, no status scans, no HEAD checks."""
+    return bool(config().get("use_git", False))
+
+
 def git_changes(wd: Path) -> set:
-    """Paths git reports as changed or new in the working tree (empty outside a git repo)."""
+    """Paths git reports as changed or new in the working tree (empty outside a git repo, or with use_git off)."""
+    if not use_git():
+        return set()
     rc, txt = run_quick(["git", "-C", str(wd), "status", "--porcelain", "-uall"], 20)
     if rc != 0:
         return set()
@@ -826,6 +834,8 @@ def kill_tree(proc: subprocess.Popen) -> None:
 
 
 def git_head(wd: Path) -> str:
+    if not use_git():
+        return ""
     rc, txt = run_quick(["git", "-C", str(wd), "rev-parse", "HEAD"], 10)
     return txt.strip() if rc == 0 else ""
 
@@ -1546,7 +1556,7 @@ def run_job(a) -> int:
             continue
         job.pop("waiting_for", None)
         if isolating is None:  # once, when the Edit paths are ours: the worker gets its own copy of the repository
-            isolating = bool(cfg.get("isolate", True))
+            isolating = use_git() and bool(cfg.get("isolate", True))  # worktrees need git: off unless use_git
             if isolating:
                 try:
                     run_wd = start_isolation(job, wd)
@@ -1682,6 +1692,11 @@ def run_job(a) -> int:
     if status in ("failed", "killed") and not plain(job.get("summary", "")).strip():
         # the worker left no report (it stopped on an error): keep the reason so nobody sees an empty failure
         job["summary"] = why_failed(raw) or f"{status} without a report"
+    chk = job.get("check") or {}
+    if status == "done" and chk.get("passed") and not (job.get("isolation") or {}).get("state") in ("waiting", "conflict"):
+        # its own Done-when check passed: verified without waiting for the lead (the lead can still reject it)
+        status = "verified"
+        job["verify_note"] = f"check passed: {chk.get('cmd', '')}"[:300]
     job.update(status=status, ended=now(), pid=None)
     save_job(job)
     t = job["tokens"]
@@ -1801,6 +1816,8 @@ def stats() -> dict:
         groups.setdefault((r["worker"] or "-", r["model"] or "-"), []).append(r)
     rows = []
     for (w, m), rs in sorted(groups.items()):
+        if w == "-":  # jobs that never reached a worker: not a model to judge
+            continue
         ok = sum(r["status"] == "done" for r in rs)
         rows.append({"worker": w, "model": m, "runs": len(rs), "ok": ok, "rate": round(ok / len(rs), 2),
                      "avg_seconds": round(sum(r["seconds"] for r in rs) / len(rs)),
