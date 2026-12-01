@@ -36,7 +36,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.0.0"
+VERSION = "3.0.1"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -1037,7 +1037,7 @@ def start_isolation(job: dict, wd: Path) -> Path:
                 continue  # Tribaton's own state, or a nested repository git lists as a folder
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst, follow_symlinks=False)
-        git(wt, "add", "-A")
+        git(wt, "-c", f"core.excludesFile={junk_excludes()}", "add", "-A")
         tree = git(wt, "write-tree").stdout.decode().strip()
         if tree != git(wt, "rev-parse", "HEAD^{tree}").stdout.decode().strip():
             # Keep the copied files in the baseline so only the worker's edits reach the patch.
@@ -1068,13 +1068,28 @@ def discard_worktree(job: dict) -> None:
         event("note", f"worktree cleanup deferred: {exc}", job["id"])
 
 
+JUNK = ["__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", ".tox/", ".coverage",
+        "htmlcov/", "node_modules/.cache/", ".DS_Store", "Thumbs.db", "*.egg-info/"]
+
+
+def junk_excludes() -> str:
+    """A git exclude file with the cache/build patterns above (written once under ~/.tribaton)."""
+    f = HOME / "junk-exclude"
+    text = "\n".join(JUNK) + "\n"
+    if not f.exists() or f.read_text(encoding="utf-8") != text:
+        f.write_text(text, encoding="utf-8")
+    return f.as_posix()
+
+
 def collect_patch(job: dict) -> None:
     iso = job["isolation"]
     wt = Path(iso["path"])
     if not iso.get("ready"):
         iso["state"] = "discarded"
         return
-    git(wt, "add", "-A")
+    # caches and build output a worker makes by running tests never belong in the patch (they also read as
+    # edits outside the job's scope and would hold every job back); the user's own .gitignore still applies too
+    git(wt, "-c", f"core.excludesFile={junk_excludes()}", "add", "-A")
     base = iso.get("snapshot") or iso["base"]
     patch = git_delta(wt, base, "--binary", "--src-prefix=a/", "--dst-prefix=b/")
     changed = git_names(git_delta(wt, base, "--name-only", "-z"))
@@ -1254,7 +1269,7 @@ def check_job(job: dict, cmd: str, wd: Path) -> dict:
     iso = job.get("isolation") or {}
     wt = Path(iso["path"]) if iso.get("ready") else None
     if wt:
-        git(wt, "add", "-A")
+        git(wt, "-c", f"core.excludesFile={junk_excludes()}", "add", "-A")
     chk = run_check(cmd, wd)
     if wt:
         git(wt, "checkout-index", "-a", "-f")
