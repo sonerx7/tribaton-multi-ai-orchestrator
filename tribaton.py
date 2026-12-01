@@ -34,7 +34,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "2.6.1"
+VERSION = "2.6.2"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -486,7 +486,14 @@ def cooling(w: dict) -> bool:
 
 
 def why_failed(raw: str) -> str:
-    """One readable line for a worker that could not start: the error field of a JSON reply, else the last line."""
+    """One readable line for a worker that could not start: the error field of a JSON reply, else the last line.
+    A quota / sign-in error near the end wins over trailing noise (Codex prints 'tokens used' after its error)."""
+    tail = raw.strip().splitlines()[-40:]
+    for line in reversed(tail):
+        s = line.strip()
+        # only real error lines (never the worker's own words, which may mention "rate limit")
+        if s and QUOTA_RE.search(s) and (s.lower().startswith("error") or '"error"' in s or '"is_error": true' in s):
+            return re.sub(r"^error:\s*", "", s, flags=re.I)[:300]
     for line in reversed(raw.strip().splitlines()):
         line = line.strip()
         if line.startswith("{"):
