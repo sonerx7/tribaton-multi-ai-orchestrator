@@ -227,5 +227,96 @@ class InstallSafety(unittest.TestCase):
         self.assertEqual(json.loads(cfg.read_text(encoding="utf-8"))["hooks"]["Stop"], [{"hooks": [mine]}])
 
 
+class SharedUse(unittest.TestCase):
+    """Several editor windows, chats and worktrees on one machine share one Tribaton home."""
+
+    def test_worktree_shows_its_main_repo(self):
+        root = Path(tempfile.mkdtemp())
+        main, wt = root / "studio", root / "studio-sync"
+        (main / ".git" / "worktrees" / "studio-sync").mkdir(parents=True)
+        wt.mkdir()
+        (wt / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'studio-sync'}\n", encoding="utf-8")
+        self.assertEqual(tribaton.project_name(str(wt)), "studio · studio-sync")
+        self.assertEqual(tribaton.project_name(str(main)), "studio")
+        self.assertEqual(tribaton.project_name(str(root / "plain")), "plain")
+
+    def test_parallel_appends_lose_no_line(self):
+        log = Path(tempfile.mkdtemp()) / "events.jsonl"
+        code = ("import sys, tribaton\nfrom pathlib import Path\n"
+                "for i in range(150): tribaton.append_line(Path(sys.argv[1]), sys.argv[2] + str(i))\n")
+        env = dict(os.environ, PYTHONPATH=str(Path(tribaton.__file__).parent))
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(log), f"p{n}-"], env=env) for n in range(4)]
+        for p in procs:
+            p.wait()
+        lines = log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(sorted(lines), sorted(f"p{n}-{i}" for n in range(4) for i in range(150)))
+
+    def test_codex_starts_are_spaced(self):
+        with mock.patch.object(tribaton, "config", return_value={"codex_start_gap_s": 0.4}):
+            (tribaton.HOME / "codex-start.json").unlink(missing_ok=True)
+            t0 = tribaton.time.time()
+            tribaton.codex_start_turn("a")
+            tribaton.codex_start_turn("b")
+            self.assertGreaterEqual(tribaton.time.time() - t0, 0.35)
+        with mock.patch.object(tribaton, "config", return_value={"codex_start_gap_s": 0}):
+            t0 = tribaton.time.time()
+            tribaton.codex_start_turn("c")
+            self.assertLess(tribaton.time.time() - t0, 0.1)
+
+    def test_revoked_sign_in_rests_until_signed_in_again(self):
+        why = "ERROR: Your access token could not be refreshed because your refresh token was revoked."
+        self.assertTrue(tribaton.QUOTA_RE.search(why))
+        tribaton.cool_down("codex", why)
+        w = tribaton.load_json(tribaton.WORKERS, {})["codex"]
+        self.assertTrue(w["reason"].startswith("signed out"))
+        until = tribaton.dt.datetime.fromisoformat(w["cooldown_until"])
+        self.assertGreater(until - tribaton.dt.datetime.now(), tribaton.dt.timedelta(hours=23))
+        tribaton.reactivate("codex")
+
+
+class EditGuard(unittest.TestCase):
+    """Two chats (or a chat and a Tribaton job) on one file."""
+
+    def setUp(self):
+        tribaton.EDITS.unlink(missing_ok=True)
+        self.dir = tempfile.mkdtemp()
+        self.file = tribaton.edit_target({"tool_input": {"file_path": "a.py"}, "cwd": self.dir})
+
+    def test_other_chat_is_warned_once(self):
+        tribaton.note_edit(self.file, "chat-a")
+        self.assertEqual(tribaton.edit_conflict(self.file, "chat-a"), "")  # its own file
+        self.assertIn("Another chat", tribaton.edit_conflict(self.file, "chat-b"))
+        self.assertEqual(tribaton.edit_conflict(self.file, "chat-b"), "")  # second try goes through
+        tribaton.note_edit(self.file, "chat-b")  # now b owns it: a is warned once
+        self.assertIn("Another chat", tribaton.edit_conflict(self.file, "chat-a"))
+
+    def test_old_edit_does_not_hold(self):
+        tribaton.save_json(tribaton.EDITS, {self.file: {"sid": "chat-a", "t": tribaton.time.time() - 600}})
+        self.assertEqual(tribaton.edit_conflict(self.file, "chat-b"), "")
+
+    def test_running_job_holds_its_files(self):
+        job = {"id": "0101-000000-edit", "name": "guard", "status": "running", "pid": os.getpid(),
+               "workdir": self.dir, "edit": ["a.py"]}
+        tribaton.job_path(job["id"]).parent.mkdir(parents=True, exist_ok=True)
+        tribaton.save_job(job)
+        with mock.patch.object(tribaton, "reap", side_effect=lambda j: j):
+            self.assertIsNone(tribaton.claim_edits(job))
+            self.assertIn("is editing a.py", tribaton.edit_conflict(self.file, "chat-a"))
+            other = tribaton.edit_target({"tool_input": {"file_path": "b.py"}, "cwd": self.dir})
+            self.assertEqual(tribaton.edit_conflict(other, "chat-a"), "")
+        tribaton.release_edits(job["id"])
+        self.assertEqual(tribaton.edit_conflict(self.file, "chat-z"), "")
+
+    def test_codex_workers_get_their_own_sign_in(self):
+        self.assertNotEqual(tribaton.worker_env().get("CODEX_HOME"), str(tribaton.CODEX_WORKER_HOME))
+        tribaton.CODEX_WORKER_HOME.mkdir(parents=True, exist_ok=True)
+        (tribaton.CODEX_WORKER_HOME / "auth.json").write_text("{}", encoding="utf-8")
+        try:
+            self.assertEqual(tribaton.worker_env()["CODEX_HOME"], str(tribaton.CODEX_WORKER_HOME))
+            self.assertEqual(tribaton.auth_files("codex")[0], tribaton.CODEX_WORKER_HOME / "auth.json")
+        finally:
+            (tribaton.CODEX_WORKER_HOME / "auth.json").unlink()
+
+
 if __name__ == "__main__":
     unittest.main()

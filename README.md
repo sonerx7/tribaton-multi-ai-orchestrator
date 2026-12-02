@@ -104,6 +104,14 @@ flowchart LR
   commands that never write into the chat.
 - **Every chat, one window** - open four editor windows with four chats: each is its own session, all visible in one
   watch tower, each with its title, lead AI and live job counts.
+- **Many windows, chats and worktrees at once** - all share one state folder safely: logs are written under a lock,
+  two jobs never edit one file, and a git worktree shows as `repo · worktree`.
+- **Edit guard between chats** - a Claude chat about to change a file another chat changed in the last 5 minutes
+  (`edit_hold_min`) is stopped once with a warning, re-reads it and tells you; a second try goes through. A file a
+  running Tribaton job holds stays closed until the job ends. Codex and Gemini leads have no hooks, so no guard.
+- **Codex workers with their own sign-in** - `tribaton codex-login` signs the workers in apart from the Codex editor
+  extension, so a worker can never sign an editor window out (all Codex copies otherwise share one sign-in that is
+  revoked when two renew it at once). Codex starts are also spaced (`codex_start_gap_s`, 15 s).
 - **Lineage tree** - a git-graph of jobs per session: what waited on what, which retry replaced which, race groups,
   the fallback chain, and the files each job changed.
 - **Second opinion** - `tribaton race` gives the same read-only brief to several AIs at once.

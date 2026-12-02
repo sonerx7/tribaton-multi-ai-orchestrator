@@ -36,7 +36,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.0.5"
+VERSION = "3.1.0"
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
@@ -58,14 +58,21 @@ def ignore_session(sid: str, on: bool = True) -> None:
     (ids.add if on else ids.discard)(sid)
     save_json(IGNORED, sorted(ids))
 LOCKS = HOME / "locks"
+EDITS = HOME / "edits.json"  # which chat changed which file last (the hook's edit guard between chats)
+# Codex workers' own sign-in (made by `tribaton codex-login`). While it exists, workers never touch the sign-in the
+# Codex editor extension uses, so they can never sign the extension out.
+CODEX_WORKER_HOME = HOME / "codex-home"
 WORKTREES = HOME / "wt"
 PORT = int(os.environ.get("TRIBATON_PORT") or 7337)
 IS_WIN = os.name == "nt"
 WORKER_IDS = ("claude", "codex", "gemini")
 LABELS = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
 FINAL = {"done", "failed", "killed", "verified", "rejected"}
+# The sign-in was revoked or ran out: only signing in again helps. The rest ends by itself when the sign-in file changes.
+SIGNED_OUT_RE = re.compile(r"refresh token (was|has been) revoked|could not be refreshed|log out and sign in again"
+                           r"|not logged in|login required", re.I)
 # A start failure with one of these words means "no quota / not signed in": cool the worker down, try the next one.
-QUOTA_RE = re.compile(r"quota|rate.?limit|\b429\b|exhaust|usage limit|not logged in|login required|unauthori[sz]ed"
+QUOTA_RE = re.compile(r"quota|revoked|could not be refreshed|rate.?limit|\b429\b|exhaust|usage limit|not logged in|login required|unauthori[sz]ed"
                       r"|sign.?in|credit balance|resource_exhausted"
                       r"|model\W.{0,40}(not found|does not exist|not available|unavailable|not supported)", re.I)
 GIT_WRITES = ("add", "commit", "push", "tag", "checkout", "reset", "stash", "mv", "rm", "clean", "restore",
@@ -80,10 +87,18 @@ def now() -> str:
 
 
 def load_json(path: Path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return default
+    # Windows refuses to open a file for the moment another process replaces it (save_json): try again shortly
+    # instead of answering "empty", which would make a running job look blank to another window
+    for i in range(20):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if i == 19:
+                return default
+            time.sleep(0.025)
+        except Exception:
+            return default
+    return default
 
 
 def save_json(path: Path, data) -> None:
@@ -243,11 +258,26 @@ def current_session() -> dict:
 
 
 def project_name(cwd: str) -> str:
-    """The project a chat works in: the name of the folder the chat was opened in."""
+    """The project a chat works in: the name of the folder the chat was opened in. A git worktree shows as
+    "<main repo> · <worktree folder>", so you see which repo it belongs to. Only the small .git file is read;
+    git itself is never run."""
     try:
-        return Path(cwd).name
+        here = Path(cwd)
+        name = here.name
     except (TypeError, ValueError):
         return ""
+    try:
+        dotgit = here / ".git"
+        if dotgit.is_file():  # a worktree: "gitdir: <main>/.git/worktrees/<name>"
+            m = re.match(r"gitdir:\s*(.+)", dotgit.read_text(encoding="utf-8", errors="replace").strip())
+            parts = Path(m.group(1).strip()).parts if m else ()
+            if len(parts) >= 3 and parts[-2] == "worktrees" and parts[-3] == ".git":
+                main = Path(*parts[:-3]).name
+                if main and main != name:
+                    return f"{main} · {name}"
+    except OSError:
+        pass
+    return name
 
 
 def chat_title(transcript: str) -> str:
@@ -339,10 +369,18 @@ def git_changes(wd: Path) -> set:
     return {ln[3:].strip().strip('"') for ln in txt.splitlines() if len(ln) > 3}
 
 
+def append_line(path: Path, line: str) -> None:
+    """Append one line to a log that many processes write (several editor windows, many jobs). Windows has no atomic
+    append between processes, so two writers could land on the same offset and one line would be lost: hold the
+    file's lock for the write. A lock that does not come in a second is skipped, never the line."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(path, timeout=1.0):
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(line.rstrip("\n") + "\n")
+
+
 def event(kind: str, text: str, job: str = "") -> None:
-    HOME.mkdir(parents=True, exist_ok=True)
-    with EVENTS.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"t": now(), "job": job, "kind": kind, "text": text}, ensure_ascii=False) + "\n")
+    append_line(EVENTS, json.dumps({"t": now(), "job": job, "kind": kind, "text": text}, ensure_ascii=False))
 
 
 # Where the CLIs install themselves, for shells whose PATH is cut short (seen on Windows with a very long user PATH).
@@ -374,10 +412,10 @@ def binx(name: str) -> list[str]:
     return [path] if path else []
 
 
-def run_quick(cmd: list[str], timeout: int = 30) -> tuple[int, str]:
+def run_quick(cmd: list[str], timeout: int = 30, env: dict | None = None) -> tuple[int, str]:
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout, stdin=subprocess.DEVNULL)
+                           timeout=timeout, stdin=subprocess.DEVNULL, env=env)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except Exception as exc:  # missing binary, timeout
         return 1, str(exc)
@@ -409,7 +447,8 @@ def probe() -> dict:
                     out["claude"])
     cx = binx("codex")
     if cx:
-        rc, txt = run_quick([*cx, "login", "status"], 90)  # a cold start of the Codex binary can take a while
+        # a cold start of the Codex binary can take a while; the workers' own sign-in when there is one
+        rc, txt = run_quick([*cx, "login", "status"], 90, worker_env() if codex_worker_home() else None)
         signed = rc == 0 or ("timed out" in txt.lower() and any(p.exists() for p in auth_files("codex")))
         out["codex"] = {"available": signed, "reason": "" if signed else "codex not signed in", "models": []}
         check_flags([*cx, "exec"], ("--ignore-user-config", "-o"), out["codex"])
@@ -449,7 +488,7 @@ def auth_files(wid: str) -> list:
     """Files each CLI rewrites when you sign in or switch accounts. Only their times are read, never their content."""
     h = Path.home()
     paths = {"claude": [h / ".claude" / ".credentials.json", h / ".claude.json"],
-             "codex": [Path(os.environ.get("CODEX_HOME") or h / ".codex") / "auth.json"],
+             "codex": [Path(codex_worker_home() or os.environ.get("CODEX_HOME") or h / ".codex") / "auth.json"],
              "gemini": [h / ".gemini" / "oauth_creds.json", h / ".gemini" / "google_accounts.json"]}[wid]
     if wid == "gemini":  # Antigravity keeps its sign-in in its own folder
         for d in (h / ".gemini" / "antigravity-cli", h / ".gemini" / "antigravity"):
@@ -546,7 +585,10 @@ def why_failed(raw: str) -> str:
 
 def cool_down(wid: str, why: str, job: str = "") -> None:
     mins = int(config().get("cooldown_minutes", 30))
-    reset = re.search(r"resets? in (?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", why, re.I)  # the CLI says when quota returns
+    if SIGNED_OUT_RE.search(why):  # retrying will not help: rest until you sign in again (wake_rested sees it)
+        mins = max(mins, 24 * 60)
+        why = f"signed out, sign in again ({why})"
+    reset =re.search(r"resets? in (?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", why, re.I)  # the CLI says when quota returns
     if reset and (reset.group(1) or reset.group(2)):
         mins = max(mins, int(reset.group(1) or 0) * 60 + int(reset.group(2) or 0))
     # Codex says "try again at Dec 3rd, 2026 6:09 PM": rest until then instead of failing every 30 minutes
@@ -762,7 +804,14 @@ def worker_env() -> dict:
                                               "VSCODE_IPC", "CODEX_SESSION", "TRIBATON_SESSION")):
             env.pop(k)
     env.pop("ENABLE_IDE_INTEGRATION", None)
+    if codex_worker_home():  # Codex workers use their own sign-in, never the editor extension's
+        env["CODEX_HOME"] = codex_worker_home()
     return env
+
+
+def codex_worker_home() -> str:
+    """The workers' own Codex folder, once `tribaton codex-login` signed it in ("" = they share ~/.codex)."""
+    return str(CODEX_WORKER_HOME) if (CODEX_WORKER_HOME / "auth.json").exists() else ""
 
 
 def track_helpers(job: dict, c: dict, lines: list) -> None:
@@ -858,6 +907,25 @@ def save_job(job: dict) -> None:
     save_json(job_path(job["id"]), job)
 
 
+def codex_start_turn(jid: str) -> None:
+    """Start Codex copies a few seconds apart, across every process and editor window. All copies share one sign-in
+    file. Two that start together may both renew the sign-in with the same one-time refresh token; the server then
+    revokes it for everyone ("refresh token was revoked", seen when two jobs started in one second). One start at a
+    time lets each copy read the sign-in the previous one renewed. Gap: `codex_start_gap_s` (0 turns it off)."""
+    gap = float(config().get("codex_start_gap_s", 15) or 0)
+    if gap <= 0:
+        return
+    stamp = HOME / "codex-start.json"
+    with file_lock(stamp, timeout=gap * 25 + 60):  # waiting in line; a lock that never comes does not stop the job
+        last = float((load_json(stamp, {}) or {}).get("t", 0) or 0)
+        wait = last + gap - time.time()
+        if 0 < wait <= gap:
+            if wait > 2:
+                event("note", f"Codex starts {int(wait)}s after the previous Codex start (shared sign-in)", jid)
+            time.sleep(wait)
+        save_json(stamp, {"t": time.time(), "job": jid})
+
+
 def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[str, str]:
     """Run one candidate. Returns (status, raw output). status: done | failed | killed | nostart."""
     d = JOBS / job["id"]
@@ -870,6 +938,8 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
     if c["worker"] == "claude" and c.get("subagent_model"):
         env["CLAUDE_CODE_SUBAGENT_MODEL"] = c["subagent_model"]  # subagents run on a cheaper model than the worker
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WIN else {"start_new_session": True}
+    if c["worker"] == "codex":
+        codex_start_turn(job["id"])
     t0 = time.time()
     try:
         proc = subprocess.Popen(argv, cwd=str(wd), stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
@@ -1480,7 +1550,7 @@ def run_job(a) -> int:
     tier_min = (cfg.get("tier_minutes") or {}).get(a.tier)
     minutes = max(1, min(int(a.minutes or tier_min or cfg.get("default_minutes", 20)), int(cfg.get("max_minutes", 60))))
     jid = a.id = a.id or new_id()
-    job = {"id": jid, "name": a.name, "project": a.project or wd.name, "tier": a.tier, "kind": a.kind or "",
+    job = {"id": jid, "name": a.name, "project": a.project or project_name(str(wd)) or wd.name, "tier": a.tier, "kind": a.kind or "",
            "worker": "", "model": "", "status": "queued", "after": [x for x in (a.after or "").split(",") if x], "group": a.group or "",
            "retry_of": a.retry_of or "", "edit": edit_paths(brief),
            "readonly": bool(re.search(r"^\s*Edit\s*:\s*none\b", brief, re.M | re.I)),
@@ -1701,9 +1771,8 @@ def run_job(a) -> int:
     job.update(status=status, ended=now(), pid=None)
     save_job(job)
     t = job["tokens"]
-    with LEDGER.open("a", encoding="utf-8") as fh:
-        fh.write("\t".join(map(str, [now(), job["project"], a.name, job["worker"], job["model"], status,
-                                     job["seconds"], t["input"], t["output"], t["total"]])) + "\n")
+    append_line(LEDGER, "\t".join(map(str, [now(), job["project"], a.name, job["worker"], job["model"], status,
+                                            job["seconds"], t["input"], t["output"], t["total"]])))
     words = {"done": "finished", "failed": "failed", "killed": "was stopped"}
     event("end", f"{words.get(status, status)} in {job['seconds']}s on {LABELS.get(job['worker'], '-')}", jid)
     print(json.dumps({"id": jid, "status": status, "worker": job["worker"], "model": job["model"],
@@ -2200,9 +2269,8 @@ def cmd_step(a) -> int:
         row["step"], row["step_t"] = text, now()
         row["steps"] = (row.get("steps") or [])[-7:] + [{"t": row["step_t"], "text": text}]
         save_json(SESSIONS, data)
-    with EVENTS.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"t": now(), "job": "", "kind": "lead", "text": text, "session": sess["id"]},
-                            ensure_ascii=False) + "\n")
+    append_line(EVENTS, json.dumps({"t": now(), "job": "", "kind": "lead", "text": text, "session": sess["id"]},
+                                   ensure_ascii=False))
     return 0
 
 
@@ -2228,6 +2296,86 @@ def should_redirect(d: dict) -> bool:
         return False  # never block the lead by mistake
 
 
+EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
+
+
+def edit_target(d: dict) -> str:
+    """The file an edit tool call changes, as an absolute, case-normalised path ("" when it names none)."""
+    inp = d.get("tool_input") or {}
+    p = str(inp.get("file_path") or inp.get("notebook_path") or "")
+    if not p:
+        return ""
+    return os.path.normcase(os.path.normpath(os.path.join(str(d.get("cwd") or os.getcwd()), p)))
+
+
+def edit_hold_s() -> float:
+    return float(config().get("edit_hold_min", 5) or 0) * 60
+
+
+def note_edit(path: str, sid: str) -> None:
+    """Remember that this chat changed this file now (entries older than the hold time are dropped)."""
+    hold = edit_hold_s()
+    if hold <= 0:
+        return
+    with file_lock(EDITS, timeout=1.0) as held:
+        if not held:
+            return
+        data, t = load_json(EDITS, {}), time.time()
+        data = {k: v for k, v in data.items() if isinstance(v, dict) and t - float(v.get("t", 0)) < hold}
+        row = data.get(path)
+        if row and row.get("sid") == sid:
+            row["t"] = t
+        else:  # a new owner: earlier warnings were about the old one
+            data[path] = {"sid": sid, "t": t, "warned": []}
+        save_json(EDITS, data)
+
+
+def edit_conflict(path: str, sid: str) -> str:
+    """Why this chat should not change this file now, or "". Two cases:
+    - a running Tribaton job holds the file (its Edit line): refused until the job ends;
+    - another chat changed it in the last `edit_hold_min` minutes: refused once with a warning, so the lead re-reads
+      the file and tells the user; a second try goes through (never a dead end)."""
+    if not path:
+        return ""
+    for f in (LOCKS.glob("*.lock") if LOCKS.exists() else []):
+        info = load_json(f, None)
+        if not isinstance(info, dict) or not info.get("workdir"):
+            continue
+        try:
+            rel = os.path.relpath(path, os.path.normcase(os.path.normpath(info["workdir"]))).replace("\\", "/")
+        except ValueError:  # another drive
+            continue
+        if rel == ".." or rel.startswith("../"):
+            continue
+        paths = info.get("paths") or []
+        if "." in paths or overlaps([rel], paths) or any(fnmatch.fnmatch(rel, p) for p in paths):
+            j = lock_holder(f)
+            if j and j.get("id") != "?":
+                return (f"Tribaton job '{j.get('name', '')}' ({j['id']}) is editing {rel} right now. Do not change it "
+                        f"until the job ends: wait with `tribaton wait {j['id']}`, or stop it with "
+                        f"`tribaton stop {j['id']}`.")
+    hold = edit_hold_s()
+    if hold <= 0 or not sid:
+        return ""
+    with file_lock(EDITS, timeout=1.0) as held:
+        if not held:
+            return ""
+        data = load_json(EDITS, {})
+        row = data.get(path)
+        if not isinstance(row, dict) or row.get("sid") == sid or time.time() - float(row.get("t", 0)) >= hold \
+                or sid in row.get("warned", []):
+            return ""
+        row.setdefault("warned", []).append(sid)
+        save_json(EDITS, data)
+    other = load_json(SESSIONS, {}).get(row["sid"]) or {}
+    who = " · ".join(x for x in (other.get("project", ""), other.get("title", "")) if x) or "another chat"
+    mins = int((time.time() - float(row["t"])) // 60)
+    when = f"{mins} min ago" if mins else "just now"
+    return (f"Another chat ({who}) changed {os.path.basename(path)} {when} and may still be working on it. "
+            f"Re-read the file before you change it and tell the user that both chats touch it. A second try goes "
+            f"through; the file is free after {int(hold // 60)} min without changes.")
+
+
 HOOK_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "Agent", "Task", "WebFetch", "WebSearch"}
 
 
@@ -2243,6 +2391,16 @@ def cmd_hook(a) -> int:
         d = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") or "{}")
         sid = str(d.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")[:80]
         name = d.get("hook_event_name", "")
+        if d.get("tool_name") in EDIT_TOOLS:
+            path = edit_target(d)
+            if name == "PreToolUse":  # the edit guard: only this check, nothing else is written
+                why = edit_conflict(path, sid)
+                if why:
+                    sys.stderr.write(why + "\n")
+                    return 2
+                return 0
+            if name == "PostToolUse" and path and sid:
+                note_edit(path, sid)
         if name == "PreToolUse" and d.get("tool_name") in ("Agent", "Task") and should_redirect(d):
             # Auto-delegation: while Tribaton is on, a self-contained helper job goes to Gemini/Codex instead of
             # a Claude subagent. Exit code 2 blocks the tool call and hands this text back to the lead.
@@ -2313,6 +2471,28 @@ def cmd_hook(a) -> int:
     except Exception:
         pass  # a hook must never break the lead's chat
     return 0
+
+
+def cmd_codex_login(a) -> int:
+    """Give the Codex workers their own sign-in, apart from the one the Codex editor extension and your own `codex`
+    use. Each sign-in renews by itself, so a worker can never sign an editor window out again."""
+    cx = binx("codex")
+    if not cx:
+        print("codex CLI not found")
+        return 1
+    CODEX_WORKER_HOME.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, CODEX_HOME=str(CODEX_WORKER_HOME))
+    if a.logout:
+        rc = subprocess.call([*cx, "logout"], env=env)
+        (CODEX_WORKER_HOME / "auth.json").unlink(missing_ok=True)
+        print("Codex workers use the shared sign-in (~/.codex) again.")
+        return rc
+    print("Sign in for the Codex workers (the same ChatGPT account is fine: it gets its own session).")
+    rc = subprocess.call([*cx, "login", *a.args], env=env)
+    if rc == 0 and codex_worker_home():
+        reactivate("codex")
+        print(f"Done: Codex workers now sign in from {CODEX_WORKER_HOME}; your editor's sign-in is no longer touched.")
+    return rc
 
 
 def cmd_reset(a) -> int:
@@ -2777,6 +2957,10 @@ def main(argv=None) -> int:
     rs = sub.add_parser("reset", help="reactivate resting workers (after you switched accounts)")
     rs.add_argument("--worker", choices=WORKER_IDS, help="only this one")
     rs.set_defaults(fn=cmd_reset)
+    cxl = sub.add_parser("codex-login", help="give the Codex workers their own sign-in (editor windows stay signed in)")
+    cxl.add_argument("--logout", action="store_true", help="drop it; workers share ~/.codex again")
+    cxl.add_argument("args", nargs=argparse.REMAINDER, help="passed to `codex login` (e.g. --device-auth)")
+    cxl.set_defaults(fn=cmd_codex_login)
     cl = sub.add_parser("clean", help="delete finished history (running jobs and stats are kept)")
     cl.add_argument("--days", type=float, help="finished jobs and idle chats older than N days")
     cl.add_argument("--session", help="one chat and its finished jobs")

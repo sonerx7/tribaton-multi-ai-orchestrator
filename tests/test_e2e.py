@@ -42,6 +42,11 @@ class E2E(unittest.TestCase):
         return subprocess.run(cmd, env=env or self.env, capture_output=True, text=True, timeout=120)
 
     def job(self, jid):
+        for _ in range(40):  # Windows: the runner may be replacing the file this very moment
+            try:
+                return json.loads((self.home / "jobs" / jid / "job.json").read_text(encoding="utf-8"))
+            except PermissionError:
+                time.sleep(0.025)
         return json.loads((self.home / "jobs" / jid / "job.json").read_text(encoding="utf-8"))
 
     def test_quota_falls_back_to_next_worker(self):

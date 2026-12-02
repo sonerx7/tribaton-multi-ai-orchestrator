@@ -175,6 +175,8 @@ Tribaton üzerinden gerçek küçük işler (bir dosya yaz, doğrula): Claude 12
 | --- | --- |
 | `tribaton: command not found` | Yeni bir terminal açın veya `python <TRIBATON>/tribaton.py` kullanın. macOS/Linux'ta `~/.local/bin` PATH'te olmalı. |
 | doctor: `codex not signed in` | `codex login` |
+| Codex başka pencerede oturumdan düşüyor (`refresh token was revoked`) | Tüm Codex kopyaları tek oturum dosyasını paylaşır; ikisi aynı anda yenilerse oturum iptal edilir. Bir kez `tribaton codex-login` çalıştırın: worker'lar ayrı oturum açar, editör eklentisinin oturumuna hiç dokunmaz (aynı hesap olabilir). Ayrıca Codex başlatmaları aralıklıdır (`codex_start_gap_s`, 15 sn). |
+| Bir sohbet "Another chat ... changed" uyarısıyla düzenlemeyi durdurdu | Başka bir sohbet bu dosyayı son 5 dakikada değiştirdi (`edit_hold_min`). Claude dosyayı yeniden okur ve size söyler; ikinci denemede düzenler. Bir Tribaton işinin tuttuğu dosya iş bitene kadar kapalıdır. |
 | doctor: `agy lists no models` | `agy` ile bir kez oturum açın. Kota bitmiş olabilir. Kuruluysa Gemini CLI kullanılır. |
 | doctor: `gemini CLI not signed in` | `gemini` komutunu bir kez çalıştırıp oturum açın veya `GEMINI_API_KEY` tanımlayın. |
 | doctor: `disabled in routing.json` | Kurulumda bir global kural bu AI'ı kısıtlamış. Açmak için `python install.py --allow <ai>` komutunu yeniden çalıştırın. |
