@@ -146,6 +146,21 @@ class Isolation(Base):
         self.assert_user_state_kept()
         self.assertTrue((self.home / "jobs" / "t-cf" / "changes.patch").stat().st_size)
 
+    def test_auto_rechecks_at_higher_tier_before_applying(self):
+        brief = "Goal: Format result\nEdit: result.txt\nDone when: `python check.py` prints ok"
+        workers = json.loads((self.home / "workers.json").read_text())
+        workers["gemini"]["models"].append("gemini-4-hydrogen-high")
+        (self.home / "workers.json").write_text(json.dumps(workers))
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=writes(**{"result.txt": "wrong\n"}), TRIBATON_BIN_AGY=fake("agy_fix"))
+        p = self.run_cli("run", "fix", "--tier", "auto", "--worker", "claude", "--kind", "code", "--text", brief,
+                         "--id", "t-higher", "--workdir", str(self.repo), env=env)
+        job = self.job("t-higher")
+        self.assertEqual([(h["tier"], h["outcome"]) for h in job["hops"]],
+                         [("medium", "check failed"), ("heavy", "done")], p.stdout + p.stderr)
+        self.assertTrue(job["check"]["passed"])
+        self.assertEqual(job["isolation"]["state"], "applied")
+        self.assert_user_state_kept()
+
     def test_failed_check_is_fixed_by_the_next_ai(self):
         brief = "Goal: x\nEdit: result.txt\nDone when: `python check.py` prints ok"
         p = self.run_job("t-fix", brief, writes(**{"result.txt": "wrong\n"}), TRIBATON_BIN_AGY=fake("agy_fix"))

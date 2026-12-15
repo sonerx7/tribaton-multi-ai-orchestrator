@@ -1662,6 +1662,7 @@ function renderDrawer() {
   const x = btn("x", "×", () => { S.selected = null; S.sig = {}; render(); }, T("close"));
   box.appendChild(h("div", "dh", null, [h("div", "", null, [h("div", "dchips", null, [h("span", "st " + stCls(j.status), stLabel(j.status)), isoChip(j)]), h("h3", "", j.name)]), x]));
   box.appendChild(h("p", "sum", j.summary || T("noSummary")));
+  if (j.assessment) box.appendChild(workloadSummary(j));
   { const ib = isoBar(j); if (ib) box.appendChild(ib); const cl = checkLine(j, true); if (cl) box.appendChild(cl); }
   box.appendChild(actions(j));
   const sec = (title, kid) => { if (kid) box.appendChild(h("div", "sec", null, [h("div", "lbl", title), kid])); };
@@ -1687,7 +1688,8 @@ function renderDrawer() {
 
 // ---------- settings view ----------
 const saveTimers = {};
-async function saveSettings(body, key) {
+async function saveSettings(body, key, revision = S.settings.revision) {
+  if (S.settings.optimizer) return updateSettings(body, key, null, revision);
   S.saveMsg[key] = { t: "…" };
   try {
     const r = await api("POST", "/api/settings", body);
@@ -1700,11 +1702,13 @@ async function saveSettings(body, key) {
 }
 function renderSettings() {
   const root = $("v-settings"), st = S.settings;
-  const sig = JSON.stringify([LANG, st, S.saveMsg, workersAll().map(w => [w.id, w.missing_flags])]); if (S.sig.settings === sig) return; S.sig.settings = sig;
+  const sig = JSON.stringify([LANG, st, S.state.metrics, S.saveMsg, workersAll().map(w => [w.id, w.missing_flags])]); if (S.sig.settings === sig) return; S.sig.settings = sig;
   root.textContent = "";
   if (!st) { root.appendChild(h("div", "empty", null, [h("b", "", T("noSettings"))])); return; }
+  if (st.optimizer) renderOptimizer(root, st);
+  const previousSections = root.childElementCount;
   { // auto-delegate: the lead's self-contained helper jobs go to the worker AIs
-    const on = !!st.auto_delegate, sw = btn("switch" + (on ? " on" : ""), null, () => { st.auto_delegate = !on; render(); saveSettings({ auto_delegate: !on }, "auto"); }, T("autoDel"));
+    const on = !!st.auto_delegate, sw = btn("switch" + (on ? " on" : ""), null, () => { saveSettings({ auto_delegate: !on }, "auto"); }, T("autoDel"));
     sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", on ? "true" : "false"); sw.appendChild(h("i"));
     const card = h("div", "card autodel", null, [h("div", "", null, [h("b", "", T("autoDel")), h("p", "", T("autoDelD"))]), sw]);
     root.appendChild(card);
@@ -1713,7 +1717,7 @@ function renderSettings() {
   root.appendChild(h("h2", "", T("speed")));
   const cards = h("div", "speeds");
   [["fast", "speedFast", "speedFastD"], ["normal", "speedNormal", "speedNormalD"], ["auto", "speedAuto", "speedAutoD"]].forEach(([k, a, b]) => {
-    const c = btn("card speed" + (st.speed === k ? " on" : ""), null, () => { st.speed = k; Object.keys(st.workers || {}).forEach(w => { st.workers[w] = Object.assign({}, PRESETS[k]); }); render(); saveSettings({ speed: k }, "speed"); });
+    const c = btn("card speed" + (st.speed === k ? " on" : ""), null, () => { saveSettings({ speed: k }, "speed"); });
     c.append(h("i", "radio"), h("b", "", T(a)), h("span", "", T(b))); cards.appendChild(c);
   });
   root.appendChild(cards);
@@ -1723,7 +1727,7 @@ function renderSettings() {
   workersAll().forEach(wk => {
     const mf = (wk.missing_flags || []).filter(Boolean), flagWarn = mf.length ? h("div", "flagwarn", T("missingFlagsWarn", mf.join(", "))) : null;
     const cfg = (st.workers || {})[wk.id]; if (!cfg) { if (flagWarn) rows.appendChild(h("div", "wrow", null, [h("div", "wn", null, [avatar(wk.id, true), h("b", "", wk.label || wk.id)]), flagWarn])); return; }
-    const push = () => { clearTimeout(saveTimers[wk.id]); saveTimers[wk.id] = setTimeout(() => saveSettings({ worker: wk.id, subagents: cfg.subagents, max_subagents: cfg.max_subagents, max_parallel: cfg.max_parallel }, wk.id), 400); };
+    const push = () => { clearTimeout(saveTimers[wk.id]); saveTimers[wk.id] = setTimeout(() => saveSettings({ worker: wk.id, subagents: cfg.subagents, max_subagents: cfg.max_subagents, max_parallel: cfg.max_parallel }, wk.id, st.revision), 400); };
     const seg = h("div", "seg");
     ["off", "auto", "on"].forEach(m => seg.appendChild(btn(cfg.subagents === m ? "on" : "", T("sub_" + m), () => { cfg.subagents = m; if (m === "off") cfg.max_subagents = 0; else if (!cfg.max_subagents) cfg.max_subagents = 3; render(); push(); })));
     const stepper = (val, min, max, set, disabled) => {
@@ -1742,6 +1746,9 @@ function renderSettings() {
   });
   root.appendChild(rows);
   root.appendChild(h("p", "note", T("settingsNote")));
+  if (st.pending) Array.from(root.children).slice(previousSections).forEach(el => {
+    el.querySelectorAll("button:not(.react button)").forEach(b => { b.disabled = true; });
+  });
 }
 
 // ---------- main render ----------

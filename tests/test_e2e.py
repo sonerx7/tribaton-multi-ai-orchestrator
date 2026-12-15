@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from isolated_tribaton import load_test_cli
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,45 @@ class E2E(unittest.TestCase):
         self.assertIn("fake report", self.job("t-fallback")["summary"])
         hops = self.job("t-fallback")["hops"]
         self.assertEqual([(h["worker"], h["outcome"]) for h in hops], [("gemini", "no quota"), ("claude", "done")])
+
+    def test_auto_profile_and_effort(self):
+        result = self.run_cli("modules", "--profile", "economy", "--directory", str(self.work))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("echo"))
+        brief = "Goal: list test cases\nRead: a.py\nEdit: none"
+        preview = self.run_cli("plan", "--text", brief, "--kind", "test", "--workdir", str(self.work))
+        self.assertTrue(json.loads(preview.stdout)["keep_with_lead"])
+        self.assertFalse((self.home / "jobs").exists())
+        p = self.run_cli("run", "auto", "--tier", "auto", "--kind", "test", "--worker", "claude",
+                         "--effort", "high", "--text", brief, "--id", "t-auto", "--workdir", str(self.work), env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        job = self.job("t-auto")
+        self.assertEqual((job["tier"], job["effort"], job["policy"]["profile"]), ("light", "high", "economy"))
+        self.assertIn("Tester.", (self.home / "jobs/t-auto/out.txt").read_text(encoding="utf-8"))
+
+    def test_live_settings_drain(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("slow"))
+        proc = self.run_cli("run", "live", "--tier", "auto", "--worker", "claude", "--text", "Goal: support",
+                            "--workdir", str(self.work), "--id", "t-live", env=env, wait=False)
+        try:
+            for _ in range(100):
+                if (self.home / "jobs/t-live/raw.txt").exists():
+                    break
+                time.sleep(.1)
+            self.assertEqual(self.job("t-live")["status"], "running")
+            queued = self.run_cli("modules", "--disable", "roles")
+            self.assertEqual(json.loads(queued.stdout)["pending"]["ids"], ["t-live"])
+            live = self.run_cli("modules", "--activate", "--confirm")
+            self.assertFalse(json.loads(live.stdout)["optimizer"]["roles"])
+            self.assertTrue(self.job("t-live")["policy"]["roles"])
+            self.assertIsNone(proc.poll())
+            self.run_cli("modules", "--profile", "quality")
+        finally:
+            self.run_cli("stop", "t-live", env=env)
+            proc.wait(timeout=30)
+        st = json.loads((self.home / "settings.json").read_text(encoding="utf-8"))
+        self.assertNotIn("pending", st)
+        self.assertEqual(st["optimizer"]["profile"], "quality")
 
     def test_gemini_success_records_tokens(self):
         env = dict(self.env, TRIBATON_BIN_AGY=fake("agy_ok"))
@@ -181,6 +221,10 @@ class E2E(unittest.TestCase):
         p = self.run_cli("run", "half", "--tier", "light", "--kind", "review", "--text", "Goal: x", "--id", "t-half",
                          "--workdir", str(self.work), env=env)
         job = self.job("t-half")
+        self.assertEqual(job["tokens"]["total"], 17 + 42)
+        self.assertEqual(job["tokens"]["cached"], 2)
+        rows = [r.split("\t") for r in (self.home / "ledger.tsv").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(r[3], r[9]) for r in rows], [("claude", "17"), ("gemini", "42")])
         self.assertEqual([(h["worker"], h["outcome"]) for h in job["hops"]], [("claude", "no quota"), ("gemini", "done")],
                          p.stdout)
         self.assertEqual(job["handoffs"], 1)
@@ -196,7 +240,7 @@ class E2E(unittest.TestCase):
         self.assertEqual(self.job("t-r2")["retry_of"], "t-r1")
 
     def test_lead_subagent_is_redirected_only_when_it_should_be(self):
-        import tribaton as t
+        t = load_test_cli()
         t.ON_FLAG.parent.mkdir(parents=True, exist_ok=True)
         t.ON_FLAG.write_text("x")  # pretend `tribaton on`
         t.load_json_orig = t.load_json
@@ -316,10 +360,8 @@ class E2E(unittest.TestCase):
 class Api(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        os.environ["TRIBATON_HOME"] = tempfile.mkdtemp()
-        sys.path.insert(0, str(ROOT))
-        import tribaton  # if another test imported it first, its temp TRIBATON_HOME is used; both are throwaway
-        cls.t = tribaton
+        # An unrelated import must never direct writes to the real state directory.
+        cls.t = load_test_cli()
         jid = "t-api"
         d = cls.t.JOBS / jid
         d.mkdir(parents=True, exist_ok=True)
@@ -360,6 +402,16 @@ class Api(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.post("/api/job/t-api/verify", {"ok": True}, header=False)
         self.assertEqual(cm.exception.code, 403)
+
+    def test_optimizer_preview_and_assets(self):
+        self.assertIn("optimizer.js", self.get("/"))
+        self.assertIn("renderOptimizer", self.get("/optimizer.js"))
+        before = json.loads(self.get("/api/settings"))
+        preview = self.post("/api/settings", {"action": "preview", "optimizer": {"learning": True}})
+        self.assertEqual(preview["risk"]["changes"], ["learning"])
+        self.assertEqual(json.loads(self.get("/api/settings")), before)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/api/settings", {"optimizer": {"learning": 1}})
 
     def test_settings_api(self):
         st = self.post("/api/settings", {"speed": "fast"})

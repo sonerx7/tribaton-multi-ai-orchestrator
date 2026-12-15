@@ -36,8 +36,11 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "3.1.0"
+VERSION = "4.0.0"
 ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import optimizer as opt
 HOME = Path(os.environ.get("TRIBATON_HOME") or Path.home() / ".tribaton")
 JOBS = HOME / "jobs"
 EVENTS = HOME / "events.jsonl"
@@ -186,9 +189,8 @@ SPEEDS = {
 SUBAGENT_MODES = ("off", "auto", "on")
 
 
-def settings() -> dict:
+def effective_settings(raw: dict) -> dict:
     """Effective settings: the speed preset, then per-worker overrides from ~/.tribaton/settings.json."""
-    raw = load_json(SETTINGS, {})
     speed = raw.get("speed") if raw.get("speed") in SPEEDS else "normal"
     # auto_delegate: while Tribaton is on, the lead's self-contained Claude subagents are sent to Gemini/Codex
     out = {"speed": speed, "workers": {}, "auto_delegate": bool(raw.get("auto_delegate", False))}  # the lead decides by default
@@ -199,31 +201,161 @@ def settings() -> dict:
         w["max_subagents"] = max(0, min(int(w["max_subagents"]), 16))
         w["max_parallel"] = max(1, min(int(w["max_parallel"]), 20))  # up to 20 jobs at once per AI
         out["workers"][wid] = w
+    out.update(optimizer=opt.policy(raw.get("optimizer", {})), revision=raw.get("revision", 0),
+               version=raw.get("version", 0), pending=raw.get("pending"), rollback="previous" in raw)
     return out
+
+
+def read_settings():
+    raw = load_json(SETTINGS, None)
+    if raw is None and not SETTINGS.exists():
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("cannot read settings, refusing to overwrite")
+    return raw
+
+
+@contextlib.contextmanager
+def settings_transaction():
+    # Admission and reconfiguration share the same lock. Never hold it while running a worker.
+    with file_lock(SETTINGS, timeout=6) as held:
+        if not held:
+            raise ValueError("settings busy, retry")
+        raw = read_settings()
+        pending = raw.get("pending")
+        if pending:
+            remaining = blockers(pending["ids"])
+            if not remaining:
+                apply_config(raw, pending["config"], "drained")
+            else:
+                pending["remaining"] = remaining
+        yield raw
+
+
+def settings() -> dict:
+    raw = read_settings()
+    if raw.get("pending"):
+        with settings_transaction() as raw:
+            return effective_settings(raw)
+    return effective_settings(raw)
+
+
+def blockers(ids=None, worker=None):
+    files = (job_path(jid) for jid in ids) if ids is not None else JOBS.glob("*/job.json")
+    result = []
+    for path in files:
+        job = load_json(path, None)
+        if job is None and path.exists():
+            raise ValueError("cannot establish job state")
+        if not job or job.get("status") not in ("queued", "running"):
+            continue
+        if worker and job.get("worker") != worker and job.get("status") == "running":
+            continue
+        if job.get("runner_pid") and not pid_alive(job["runner_pid"]):
+            continue
+        result.append(path.parent.name)
+    return sorted(result)
+
+
+def config_values(raw):
+    return {k: raw[k] for k in ("speed", "workers", "auto_delegate", "optimizer") if k in raw}
+
+
+def apply_config(raw, target, reason):
+    previous = config_values(raw)
+    for key in previous:
+        raw.pop(key)
+    raw.pop("pending", None)
+    raw.update(target, previous=previous, version=raw.get("version", 0) + 1, revision=raw.get("revision", 0) + 1)
+    save_json(SETTINGS, raw)
+    event("note", f"settings v{raw['version']} ({reason})")
+
+
+def proposed(raw, body):
+    target = json.loads(json.dumps(config_values(raw)))
+    if body.get("rollback") is True:
+        if "previous" not in raw:
+            raise ValueError("no prior version")
+        return raw["previous"]
+    if "optimizer" in body:
+        change = body["optimizer"]
+        if not isinstance(change, dict):
+            raise ValueError("expected module options")
+        target["optimizer"] = opt.policy({**target.get("optimizer", {}), **change})
+    if "auto_delegate" in body:
+        if type(body["auto_delegate"]) is not bool:
+            raise ValueError("expected boolean")
+        target["auto_delegate"] = body["auto_delegate"]
+    speed, worker = body.get("speed"), body.get("worker")
+    if speed is not None:
+        if speed not in SPEEDS:
+            raise ValueError("unknown speed")
+        target.update(speed=speed, workers={})
+    if worker is not None:
+        if worker not in WORKER_IDS:
+            raise ValueError("unknown worker")
+        current = target.setdefault("workers", {}).setdefault(worker, {})
+        for key, limit in (("max_parallel", 20), ("max_subagents", 16), ("subagents", None)):
+            value = body.get(key)
+            if value is None:
+                continue
+            if limit is None:
+                if value not in SUBAGENT_MODES:
+                    raise ValueError("unknown subagent mode")
+            elif type(value) is not int or not int(key == "max_parallel") <= value <= limit:
+                raise ValueError("invalid worker limit")
+            current[key] = value
+    return target
+
+
+def change_settings(body):
+    action = body.get("action", "defer")
+    if action not in ("preview", "defer", "force", "cancel", "activate"):
+        raise ValueError("invalid action")
+    with settings_transaction() as raw:
+        current = effective_settings(raw)
+        revision = current["revision"]
+        if body.get("revision", revision) != revision:
+            raise ValueError("stale revision")
+        if action in ("force", "activate", "cancel") and ("revision" not in body or body.get("confirm") is not True):
+            raise ValueError("confirmation required")
+        pending = raw.get("pending")
+        if action in ("cancel", "activate"):
+            if not pending:
+                raise ValueError("nothing pending")
+            if action == "cancel":
+                raw.pop("pending")
+                raw["revision"] = revision + 1
+                save_json(SETTINGS, raw)
+                event("note", "pending settings cancelled")
+            else:
+                apply_config(raw, pending["config"], "forced for new jobs")
+            return effective_settings(raw)
+        if pending:
+            raise ValueError("pending change exists")
+        target = proposed(raw, body)
+        updated = effective_settings(target)
+        delta = [k for k in ("speed", "workers", "auto_delegate") if current[k] != updated[k]]
+        delta += [k for k, v in updated["optimizer"].items() if v != current["optimizer"][k]]
+        if not delta:
+            return current
+        ids = blockers(worker=body.get("worker") if delta == ["workers"] and not body.get("rollback") else None)
+        if delta == ["daily_target"]:
+            ids = []
+        if action == "preview":
+            return dict(current, risk={"ids": ids, "changes": delta})
+        if ids and action == "defer":
+            raw.update(pending=dict(config=target, ids=ids, changes=delta, queued=now()), revision=revision + 1)
+            save_json(SETTINGS, raw)
+            event("note", f"settings queued behind {len(ids)} job(s)")
+        else:
+            apply_config(raw, target, "forced for new jobs" if ids else "saved")
+        return effective_settings(raw)
 
 
 def save_settings(speed: str | None = None, worker: str | None = None, **values) -> dict:
     """Change the speed (which resets per-worker overrides) or one worker's values."""
-    raw = load_json(SETTINGS, {})
-    if speed:
-        if speed not in SPEEDS:
-            raise ValueError(f"speed must be one of {', '.join(SPEEDS)}")
-        raw = {"speed": speed, "workers": {}, **({"auto_delegate": raw["auto_delegate"]} if "auto_delegate" in raw
-                                                 else {})}
-    if worker:
-        if worker not in WORKER_IDS:
-            raise ValueError("unknown worker")
-        cur = raw.setdefault("workers", {}).setdefault(worker, {})
-        for k, v in values.items():
-            if v is None:
-                continue
-            if k == "subagents" and v not in SUBAGENT_MODES:
-                raise ValueError(f"subagents must be one of {', '.join(SUBAGENT_MODES)}")
-            cur[k] = v if k == "subagents" else int(v)
-    save_json(SETTINGS, raw)
-    st = settings()
-    event("note", f"settings: speed {st['speed']}" + (f", {worker} {values}" if worker else ""))
-    return st
+    return change_settings(dict(speed=speed, worker=worker, **values))
 
 
 def subagent_text(w: dict) -> str:
@@ -779,6 +911,8 @@ def parse_output(c: dict, raw: str, out_txt: Path) -> tuple[str, dict, bool]:
         u = data.get("usage") or {}
         usage["input"] = int(u.get("input_tokens", 0)) + int(u.get("cache_read_input_tokens", 0)) + int(
             u.get("cache_creation_input_tokens", 0))
+        if u.get("cache_read_input_tokens"):
+            usage["cached"] = int(u["cache_read_input_tokens"])
         usage["output"] = int(u.get("output_tokens", 0))
         return str(data.get("result", "")), usage, not data.get("is_error", False)
     if c.get("via") == "agy":
@@ -1002,7 +1136,10 @@ def attempt(job: dict, c: dict, prompt: str, wd: Path, minutes: int) -> tuple[st
     text, usage, ok = parse_output(c, raw, out_txt)
     spoke = worker_spoke(c, raw, out_txt)
     usage["total"] = usage.get("total") or usage.get("input", 0) + usage.get("output", 0)
-    job.update(tokens=usage, summary=text.strip()[:1200])
+    job["hops"][-1]["usage"] = usage
+    for key, value in usage.items():
+        job["tokens"][key] = job["tokens"].get(key, 0) + value
+    job["summary"] = text.strip()[:1200]
     out_txt.write_text(text, encoding="utf-8")
     if proc.returncode == 0 and ok:
         return "done", raw
@@ -1536,6 +1673,61 @@ def cmd_run(a) -> int:
     finally:
         if getattr(a, "id", None):
             release_edits(a.id)
+            with contextlib.suppress(OSError, ValueError):
+                settings()  # drain pending switches even when the dashboard is closed
+
+
+def assess_job(a, job, wd, brief, options):
+    return opt.assess(brief, job["kind"], job["edit"], job["readonly"], options, wd,
+                      bool(check_cmd(brief)), len(job["after"]), a.scope)
+
+
+def cmd_plan(a):
+    wd = Path(a.workdir or os.getcwd()).resolve()
+    brief = Path(a.brief).read_text(encoding="utf-8") if a.brief else a.text
+    st = settings()
+    options = opt.snapshot(st["optimizer"], os.path.normcase(str(wd)), a.profile)
+    job = dict(kind=a.kind or "", edit=edit_paths(brief), readonly=bool(re.search(r"^\s*Edit\s*:\s*none\b", brief, re.M | re.I)),
+               after=[x for x in (a.after or "").split(",") if x])
+    decision = assess_job(a, job, wd, brief, options)
+    # A preview must never start or probe a worker.
+    choices = candidates(decision["tier"], job["kind"], a.worker or "")
+    decision["candidates"] = [{k: c.get(k) for k in ("worker", "model", "effort")}
+                              for c in (with_effort(c, a.effort or "") for c in choices)]
+    decision["settings_version"] = st["version"]
+    print(json.dumps(decision, ensure_ascii=False))
+    return 0
+
+
+def admit(a, job, wd, brief, cfg):
+    """Persist the snapshot and the queued job atomically with respect to settings changes."""
+    with settings_transaction() as raw:
+        st = effective_settings(raw)
+        options = opt.snapshot(st["optimizer"], os.path.normcase(str(wd)), a.profile)
+        auto = a.tier == "auto"
+        job.update(settings_version=st["version"], policy=options, worker_limits=st["workers"], auto=auto)
+        if auto:
+            job["assessment"] = assess_job(a, job, wd, brief, options)
+            a.tier = job["assessment"]["tier"]
+            job["route"] = ", ".join(job["assessment"]["reasons"])
+        tier_min = (cfg.get("tier_minutes") or {}).get(a.tier)
+        minutes = max(1, min(int(a.minutes or tier_min or cfg.get("default_minutes", 20)), int(cfg.get("max_minutes", 60))))
+        job.update(tier=a.tier, minutes=minutes)
+        if auto and not (a.worker or a.group or a.after or a.retry_of or a.effort):
+            if options["duplicates"] and job["readonly"] and job["kind"] in ("bulk", "docs", "research"):
+                job["fingerprint"] = opt.fingerprint(job, brief)
+                for other in all_jobs():
+                    if (other.get("status") in ("running", "queued") and other.get("policy") == options
+                            and other.get("fingerprint") == job["fingerprint"]):
+                        # Never treat a running job as a successful answer.
+                        job.update(status="failed", ended=now(), duplicate_of=other["id"],
+                                   summary=f"identical read-only job in progress: {other['id']}")
+                        save_job(job)
+                        event("note", job["summary"], job["id"])
+                        print(json.dumps(dict(id=job["id"], status="failed", duplicate_of=other["id"])))
+                        return 1
+        save_job(job)
+    return None
 
 
 def run_job(a) -> int:
@@ -1547,14 +1739,12 @@ def run_job(a) -> int:
     if not brief:
         raise SystemExit("give --brief FILE or --text '...'")
     wd = Path(a.workdir or os.getcwd()).resolve()
-    tier_min = (cfg.get("tier_minutes") or {}).get(a.tier)
-    minutes = max(1, min(int(a.minutes or tier_min or cfg.get("default_minutes", 20)), int(cfg.get("max_minutes", 60))))
     jid = a.id = a.id or new_id()
     job = {"id": jid, "name": a.name, "project": a.project or project_name(str(wd)) or wd.name, "tier": a.tier, "kind": a.kind or "",
            "worker": "", "model": "", "status": "queued", "after": [x for x in (a.after or "").split(",") if x], "group": a.group or "",
            "retry_of": a.retry_of or "", "edit": edit_paths(brief),
            "readonly": bool(re.search(r"^\s*Edit\s*:\s*none\b", brief, re.M | re.I)),
-           "created": now(), "started": None, "ended": None, "seconds": 0, "minutes": minutes,
+           "created": now(), "started": None, "ended": None, "seconds": 0,
            "tokens": {"input": 0, "output": 0, "total": 0}, "summary": "", "workdir": str(wd), "tries": [],
            "runner_pid": os.getpid()}
     sess = current_session()
@@ -1567,7 +1757,13 @@ def run_job(a) -> int:
             event("note", f"new try of {job['retry_of']}", jid)
     (JOBS / jid).mkdir(parents=True, exist_ok=True)
     (JOBS / jid / "brief.md").write_text(brief, encoding="utf-8")
-    save_job(job)
+    outcome = admit(a, job, wd, brief, cfg)
+    if outcome is not None:
+        return outcome
+    options, minutes = job["policy"], job["minutes"]
+    if job["auto"]:
+        brief = opt.instructions(brief, job["kind"], options)
+        event("note", f"auto: {a.tier} ({job['route']}) / {options['profile']} / v{job['settings_version']}", jid)
     size = {"light": "small", "medium": "normal", "heavy": "big"}.get(a.tier, a.tier)
     event("note", f"new {size} job{' (' + a.kind + ')' if a.kind else ''}, waiting for an AI", jid)
     for dep in job["after"]:  # wait for the jobs this one builds on (they may not exist yet if started together)
@@ -1650,7 +1846,14 @@ def run_job(a) -> int:
             event("fallback", f"{LABELS[a.worker]} is not available; the next fitting AI takes it", jid)
             a.worker = ""
             cands = pick(a.tier, a.kind or "", "", tried, a.effort or "")
-        st = settings()["workers"]
+        if job["auto"] and options["escalate"] and not cands and a.tier == "light":
+            a.tier = job["tier"] = "medium"
+            event("fallback", "no light worker available, trying medium", jid)
+            cands = pick(a.tier, a.kind or "", "", tried, a.effort or "")
+        if (job["auto"] and options["routing"] and options["learning"] and not a.worker and not a.effort
+                and not tried and a.tier != "heavy"):
+            cands = opt.rank(cands, all_jobs(), job)
+        st = job["worker_limits"]
         free = [c for c in cands if running_on(c["worker"], jid) < st[c["worker"]]["max_parallel"]]
         if cands and not free:  # every fitting worker is at its parallel limit: wait for a slot
             time.sleep(2)
@@ -1683,6 +1886,8 @@ def run_job(a) -> int:
             event("end", "no AI was free to take it (all off, signed out or resting)", jid)
             break
         c = dict(cands[0], **{k: st[cands[0]["worker"]][k] for k in ("subagents", "max_subagents")})
+        if job["auto"]:
+            c = opt.team_limits(c, options, a.tier)
         c.setdefault("subagent_model", "")
         # pick() can take a while: take the slot, then check no other job took it meanwhile (both back off then)
         job.update(worker=c["worker"], status="running")
@@ -1705,8 +1910,11 @@ def run_job(a) -> int:
         event("start", f"{LABELS[c['worker']]} started ({job['model']}"
                        f"{', effort ' + c['effort'] if c.get('effort') else ''}, {minutes} min limit)", jid)
         t0 = time.time()
+        hop["tier"] = a.tier
+        hop["usage"] = {}
         status, raw = attempt(job, c, prompt.replace("{{SUBAGENTS}}", subagent_text(c)), run_wd, minutes)
-        job["seconds"] = int(time.time() - t0)
+        hop["seconds"] = int(time.time() - t0)
+        job["seconds"] += hop["seconds"]
         hop["ended"] = now()
         if status == "nostart":
             why = why_failed(raw)
@@ -1726,7 +1934,8 @@ def run_job(a) -> int:
                 hop.update(outcome="no quota", note=why[:200])
                 cool_down(c["worker"], why, jid)
             done_files = sorted(git_changes(run_wd) - before)[:40]
-            steps = [s for s in log_text(jid, 0)["text"].splitlines() if s][-12:]
+            steps = opt.handoff([s for s in log_text(jid, 0)["text"].splitlines() if s],
+                                job["auto"] and options["compact"])
             prompt += (f"\n\n## Continue an unfinished job\n{LABELS[c['worker']]} started this job and stopped "
                        f"({'out of quota' if mid_quota else 'time limit'}). Do not redo finished parts: check them "
                        f"and continue.\nFiles it already changed: {', '.join(done_files) or 'none'}\n"
@@ -1745,6 +1954,12 @@ def run_job(a) -> int:
             if not chk["passed"] and cfg.get("fix_on_fail", True) and job.setdefault("handoffs", 0) < 2:
                 job["handoffs"] += 1
                 hop["outcome"] = "check failed"
+                if job["auto"] and options["escalate"] and a.tier != "heavy":
+                    a.tier = job["tier"] = TIER_UP[a.tier]
+                    # A stronger model from the same provider can fix the check if no other provider is available.
+                    if not pick(a.tier, a.kind or "", "", tried, a.effort or ""):
+                        tried.discard(c["worker"])
+                    event("fallback", f"failed check, escalating to {a.tier}", jid)
                 fixing, a.worker = True, ""  # the next AI (or tier) fixes it, in the same folder
                 prompt += f"\n\nYour result failed this check: {check} -> {chk['tail'].strip()}. Fix it."
                 event("fallback", f"check failed on {LABELS[c['worker']]}; the next AI fixes it", jid)
@@ -1771,8 +1986,14 @@ def run_job(a) -> int:
     job.update(status=status, ended=now(), pid=None)
     save_job(job)
     t = job["tokens"]
-    append_line(LEDGER, "\t".join(map(str, [now(), job["project"], a.name, job["worker"], job["model"], status,
-                                            job["seconds"], t["input"], t["output"], t["total"]])))
+    attempts = job.get("hops") or [{}]
+    for hop in attempts:
+        usage = hop.get("usage") or {}
+        outcome = status if hop is attempts[-1] else hop.get("outcome", "failed")
+        append_line(LEDGER, "\t".join(map(str, [hop.get("ended") or now(), job["project"], a.name,
+                                                hop.get("worker", ""), hop.get("model", ""), outcome,
+                                                hop.get("seconds", 0), usage.get("input", 0),
+                                                usage.get("output", 0), usage.get("total", 0)])))
     words = {"done": "finished", "failed": "failed", "killed": "was stopped"}
     event("end", f"{words.get(status, status)} in {job['seconds']}s on {LABELS.get(job['worker'], '-')}", jid)
     print(json.dumps({"id": jid, "status": status, "worker": job["worker"], "model": job["model"],
@@ -1888,7 +2109,7 @@ def stats() -> dict:
     for (w, m), rs in sorted(groups.items()):
         if w == "-":  # jobs that never reached a worker: not a model to judge
             continue
-        ok = sum(r["status"] == "done" for r in rs)
+        ok = sum(r["status"] in ("done", "verified") for r in rs)
         rows.append({"worker": w, "model": m, "runs": len(rs), "ok": ok, "rate": round(ok / len(rs), 2),
                      "avg_seconds": round(sum(r["seconds"] for r in rs) / len(rs)),
                      "avg_tokens": round(sum(r["tokens"] for r in rs) / len(rs))})
@@ -2101,9 +2322,11 @@ def state() -> dict:
     jobs = [j for j in all_jobs() if j.get("session") not in skip]  # removed chats stay out of the window
     tok = {w: 0 for w in WORKER_IDS}
     for j in jobs:
-        t = j.get("tokens") or {}
-        if j.get("worker") in tok:
-            tok[j["worker"]] += t.get("total") or (t.get("input", 0) + t.get("output", 0))
+        hops = j.get("hops") or []
+        for part in hops if any("usage" in h for h in hops) else [j]:
+            t = part.get("usage") or part.get("tokens") or {}
+            if part.get("worker") in tok:
+                tok[part["worker"]] += t.get("total") or (t.get("input", 0) + t.get("output", 0))
     ev = []
     if EVENTS.exists():
         lines = EVENTS.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
@@ -2117,8 +2340,14 @@ def state() -> dict:
                    "missing_flags": w.get("missing_flags", [])})
     for j in jobs:
         j["summary"] = plain(j.get("summary", ""))
+    st = settings()
+    today = dt.date.today().isoformat()
+    metrics = opt.metrics(jobs, today)
+    if st["optimizer"]["daily_target"]:
+        metrics["today"] = sum(r["tokens"] for r in ledger_rows() if r["t"].startswith(today))
     return {"now": now(), "lead": config().get("lead", {}), "workers": wl, "jobs": jobs, "events": ev,
-            "totals": totals(jobs, tok), "settings": settings(), "sessions": sessions(jobs), "version": VERSION}
+            "metrics": metrics,
+            "totals": totals(jobs, tok), "settings": st, "sessions": sessions(jobs), "version": VERSION}
 
 
 def totals(jobs: list, tok: dict) -> dict:
@@ -2228,6 +2457,41 @@ def cmd_doctor(a) -> int:
     return 0
 
 
+def cmd_modules(a):
+    current = settings()
+    patch = {}
+    if a.directory:
+        if not a.profile:
+            raise ValueError("--directory needs --profile")
+        projects = current["optimizer"]["projects"].copy()
+        directory = os.path.normcase(str(Path(a.directory).resolve()))
+        if a.profile == "inherit":
+            projects.pop(directory, None)
+        else:
+            projects[directory] = a.profile
+        patch["projects"] = projects
+    elif a.profile:
+        patch["profile"] = a.profile
+    for item in a.enable or []:
+        patch[item] = True
+    for item in a.disable or []:
+        if item in patch:
+            raise ValueError("conflicting module flags")
+        patch[item] = False
+    if a.daily_target is not None:
+        patch["daily_target"] = a.daily_target
+    if patch and (a.cancel or a.activate or a.rollback):
+        raise ValueError("send one change at a time")
+    if a.force and not (patch or a.rollback):
+        raise ValueError("use --activate to force the pending change")
+    if patch or a.cancel or a.activate or a.rollback:
+        action = "activate" if a.activate else "cancel" if a.cancel else "force" if a.force else "defer"
+        current = change_settings(dict(action=action, optimizer=patch, rollback=a.rollback,
+                                       revision=current["revision"], confirm=a.confirm))
+    print(json.dumps(current, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_settings(a) -> int:
     if a.speed or a.worker:
         if (a.subagents or a.max_subagents is not None or a.parallel is not None) and not a.worker:
@@ -2235,6 +2499,8 @@ def cmd_settings(a) -> int:
         save_settings(a.speed, a.worker, subagents=a.subagents, max_subagents=a.max_subagents,
                       max_parallel=a.parallel)
     st = settings()
+    if st["pending"]:
+        print("Pending until current jobs finish:", st["pending"]["changes"])
     print(f"speed: {st['speed']}   (fast | normal | auto)")
     for wid, w in st["workers"].items():
         print(f"  {LABELS[wid]:7} subagents {w['subagents']:4} max {w['max_subagents']:<2} parallel jobs {w['max_parallel']}")
@@ -2406,7 +2672,7 @@ def cmd_hook(a) -> int:
             # a Claude subagent. Exit code 2 blocks the tool call and hands this text back to the lead.
             sys.stderr.write(
                 "Tribaton is on: send this self-contained job to the worker AIs instead of a Claude subagent. "
-                "Write a brief file and run `tribaton run <name> --tier <light|medium|heavy> --brief <file>` in the "
+                "Write a brief file and run `tribaton run <name> --tier auto --brief <file>` in the "
                 "background (several at once is fine), then check each with `tribaton show <id>`. Only if the job "
                 "truly needs this conversation's context, start the subagent again with a description that begins "
                 "with 'context:'.\n")
@@ -2576,16 +2842,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/settings":
             try:
-                body = self.body()
-                if "auto_delegate" in body:  # Settings switch: send the lead's helper jobs to Gemini/Codex
-                    with file_lock(SETTINGS):
-                        raw = load_json(SETTINGS, {})
-                        raw["auto_delegate"] = bool(body["auto_delegate"])
-                        save_json(SETTINGS, raw)
-                    if not (body.get("speed") or body.get("worker")):
-                        return self.reply(settings())
-                vals = {k: body.get(k) for k in ("subagents", "max_subagents", "max_parallel")}
-                return self.reply(save_settings(body.get("speed"), body.get("worker"), **vals))
+                return self.reply(change_settings(self.body()))
             except (ValueError, TypeError) as exc:
                 return self.reply({"error": str(exc)}, 400)
         w = re.fullmatch(r"/api/worker/(claude|codex|gemini|all)/reactivate", self.path)
@@ -2869,9 +3126,36 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="tribaton", description=__doc__.split("\n\n")[0])
     ap.add_argument("--version", action="version", version=VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    modules = sub.add_parser("modules", help="inspect or change optimizer settings; defer by default")
+    modules.add_argument("--enable", action="append", choices=opt.FLAGS)
+    modules.add_argument("--disable", action="append", choices=opt.FLAGS)
+    modules.add_argument("--profile", choices=opt.PROFILES + ("inherit",))
+    modules.add_argument("--directory", help="set or remove the profile for an exact project directory")
+    modules.add_argument("--daily-target", type=int, help="alert threshold, 0 disables")
+    mode = modules.add_mutually_exclusive_group()
+    mode.add_argument("--cancel", action="store_true")
+    mode.add_argument("--activate", action="store_true")
+    mode.add_argument("--rollback", action="store_true")
+    modules.add_argument("--force", action="store_true", help="apply to new jobs now")
+    modules.add_argument("--confirm", action="store_true", help="required for force, activate and cancel")
+    modules.set_defaults(fn=cmd_modules)
+    plan = sub.add_parser("plan", help="preview workload and routing offline, without a worker")
+    source = plan.add_mutually_exclusive_group(required=True)
+    source.add_argument("--text")
+    source.add_argument("--brief")
+    plan.add_argument("--scope", choices=("narrow", "standard", "broad", "critical"))
+    plan.add_argument("--profile", choices=opt.PROFILES)
+    plan.add_argument("--workdir")
+    plan.add_argument("--after")
+    plan.add_argument("--kind")
+    plan.add_argument("--worker", choices=WORKER_IDS)
+    plan.add_argument("--effort", choices=EFFORTS)
+    plan.set_defaults(fn=cmd_plan)
     r = sub.add_parser("run", help="run one job on the best available worker (blocking; start it in background)")
     r.add_argument("name")
-    r.add_argument("--tier", required=True, choices=["light", "medium", "heavy"])
+    r.add_argument("--tier", required=True, choices=["auto", "light", "medium", "heavy"])
+    r.add_argument("--scope", choices=("narrow", "standard", "broad", "critical"))
+    r.add_argument("--profile", choices=opt.PROFILES, help="override the project profile for one auto job")
     r.add_argument("--kind", help="code|test|research|docs|bulk|review|design (moves the preferred worker first)")
     r.add_argument("--worker", choices=WORKER_IDS, help="force one worker")
     g = r.add_mutually_exclusive_group()
@@ -2997,7 +3281,10 @@ def main(argv=None) -> int:
                 pass
     a = ap.parse_args(argv)
     HOME.mkdir(parents=True, exist_ok=True)
-    return a.fn(a)
+    try:
+        return a.fn(a)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
 
 
 if __name__ == "__main__":

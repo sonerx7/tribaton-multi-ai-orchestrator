@@ -10,9 +10,10 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ["TRIBATON_HOME"] = tempfile.mkdtemp()
+from isolated_tribaton import load_test_cli
 import install  # noqa: E402
-import tribaton  # noqa: E402
+
+tribaton = load_test_cli()  # noqa: E402
 
 
 class Routing(unittest.TestCase):

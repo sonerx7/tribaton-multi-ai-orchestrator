@@ -4,6 +4,14 @@
 
 ![Tek lead. Üç AI. Sıfır boşa giden kota.](docs/img/hero.png)
 
+## 4.0 · İş yüküne göre model seçimi
+
+`tribaton plan --brief is.md --kind code` ile kararın gerekçesini model çağırmadan gör.
+`tribaton run ozellik --tier auto --brief is.md --kind code` ile çalıştır.
+Panelde **Ayarlar** bölümünden profili seç, proje bazında değiştir veya modülleri açıp kapat.
+Aktif iş varsa **Bitince uygula** seçeneğini kullan. **Zorla uygula** yeni işlerin ayarını hemen değiştirir.
+Çalışan işler başladıkları ayarlarla tamamlanır. [Kılavuz ve sınırlar](docs/ADAPTIVE.md).
+
 ## Ne işe yarar?
 
 - Tek bir lead AI, Claude Code, OpenAI Codex ve Google Gemini'yi tek bir ekip gibi yönetir.

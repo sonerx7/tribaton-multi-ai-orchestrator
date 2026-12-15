@@ -4,6 +4,11 @@
 
 <p align="center"><b>English</b> · <a href="README.tr.md">Türkçe kullanım kılavuzu</a></p>
 
+**4.0 · Adaptive routing.** Preview a brief offline with `tribaton plan --brief task.md --kind code`.
+Use `tribaton run feature --tier auto --brief task.md --kind code` to opt in. Settings includes module
+switches, project profiles, usage, rollback and deferred changes. Existing manual tiers remain available.
+[Behavior and limits](docs/ADAPTIVE.md).
+
 **One lead AI conducts Claude Code, OpenAI Codex and Google Gemini as one team.**
 The lead plans and decides; Tribaton routes each job to the cheapest worker that fits, runs it under a hard time
 limit, falls back when a worker runs out of quota, records time and tokens, and lets you watch every AI live in a
@@ -119,7 +124,7 @@ flowchart LR
   and Gemini CLI / Antigravity.
 - **Safe by default** - workers never commit or push; git writes and `.env` reads are denied where the CLI allows it;
   a moved git HEAD raises a warning; the installer checks your global AI rules for conflicts.
-- **Zero dependencies** - one Python file, standard library only. Windows, macOS and Linux; the test suite needs no AI account (`python -m unittest discover -s tests`).
+- **Zero dependencies** - Python standard library only. Windows, macOS and Linux; the test suite needs no AI account (`python -m unittest discover -s tests`).
 - **Bilingual window** - English or Turkish, from your system language.
 
 
@@ -390,7 +395,8 @@ Real small jobs through Tribaton (write a file, verify it): Claude 120k -> 27.7k
 
 
 ```
-tribaton.py                 CLI, routing, runner, live log, window server (one file, standard library)
+tribaton.py                 CLI, settings, runner, live log, window server
+optimizer.py                workload scoring, team limits and measured routing
 config/routing.json         tiers, kinds, model order, cooldown
 config/agy-settings.json    Antigravity deny list
 rules/WORKER_RULES.md       prepended to every job

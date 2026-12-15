@@ -16,6 +16,15 @@ Keep small jobs, hard design and the core of the work yourself.
 
 ## 2. Weight -> tier, kind -> worker
 
+For eligible work, prefer `--tier auto --kind K` unless the user pins a tier or effort. Describe the goal,
+named Read and Edit paths, risks, dependencies and a reproducible check. Give `--scope critical` for
+high-consequence changes that are hard to spot from the brief. Set `--scope broad` for cross-project work.
+Never reduce an explicit effort. Preview uncertain routing offline with `tribaton plan --brief FILE --kind K`.
+If `keep_with_lead` is true, avoid a new worker for the lookup. No preview is needed for obvious small jobs.
+A duplicate response names the active job in `duplicate_of`. Check that job instead of submitting the same brief.
+When a worker fails a check, inspect its hops before spending another attempt. Treat missing usage as unknown.
+
+
 | Tier | Use for | Default order (first available wins) |
 | --- | --- | --- |
 | `light` | lookups, lists, format changes, simple checks | Gemini Flash -> Gemini CLI -> Claude Haiku |
@@ -72,7 +81,7 @@ alone, `fast` = workers split jobs with their own subagents and run more jobs at
 Do not override the user's choice; read it with `tribaton settings` when the plan depends on it.
 
 ```
-tribaton run <name> --tier <light|medium|heavy> [--kind K] --brief <file> [--minutes 5-30] [--workdir DIR] [--after ID]
+tribaton run <name> --tier <auto|light|medium|heavy> [--kind K] --brief <file> [--minutes 5-30] [--workdir DIR] [--after ID]
 ```
 
 - Start it in the background (your tool's background option), one call per job; several may run at once.
