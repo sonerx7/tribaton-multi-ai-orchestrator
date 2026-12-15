@@ -413,8 +413,8 @@ function sheet(title, items) { // small calm dialog; each item = [label, explana
   closeSheet();
   const bg = h("div", "sheetbg"); bg.id = "sheet"; bg.onclick = e => { if (e.target === bg) closeSheet(); };
   const card = h("div", "sheetc", null, [h("h3", "", title)]);
-  items.forEach(([lab, sub, fn]) => {
-    const go = btn("btn danger", T("confirm"), () => { closeSheet(); fn(); });
+  items.forEach(([lab, sub, fn, actionLabel]) => {
+    const go = btn("btn danger", actionLabel || T("confirm"), () => { closeSheet(); fn(); });
     card.appendChild(h("div", "sheetrow", null, [h("div", "", null, [h("b", "", lab), h("span", "", sub)]), go]));
   });
   card.appendChild(btn("btn", T("cancel"), closeSheet));

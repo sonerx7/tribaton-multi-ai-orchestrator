@@ -24,6 +24,7 @@ def check(page, base, tb):
         page.screenshot(path=os.environ["TRIBATON_SCREENSHOT"])
     toggle.click()
     expect(confirm).to_have_count(2)
+    expect(confirm).to_have_text(["Sıraya al", "Uygula"])
     confirm.first.click()
     expect(pending).to_contain_text("active-a")
     expect(toggle).to_be_disabled()

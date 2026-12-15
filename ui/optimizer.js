@@ -35,8 +35,8 @@ function riskSheet(ids, changes, defer, force) {
   }).join(", ");
   const title = l("Etkilenen işler", "Affected jobs") + " (" + ids.length + ")";
   const rows = [];
-  if (defer) rows.push([l("Bitince uygula · Önerilen", "Apply after completion · Recommended"), changeNames(changes), defer]);
-  rows.push([l("Yeni işler için zorla uygula", "Force for new jobs"), notice, force]);
+  if (defer) rows.push([l("Bitince uygula · Önerilen", "Apply after completion · Recommended"), changeNames(changes), defer, l("Sıraya al", "Queue")]);
+  rows.push([l("Yeni işler için zorla uygula", "Force for new jobs"), notice, force, l("Uygula", "Apply")]);
   sheet(title + " · " + names, rows);
   const first = $("sheet").querySelector(".sheetrow button");
   if (defer && first) { first.className = "btn"; first.focus(); }
