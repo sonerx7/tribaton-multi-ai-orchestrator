@@ -1,140 +1,161 @@
-<p align="center"><img src="docs/brand/logo.svg" width="96" alt="Tribaton logo"></p>
+<h1 align="center">
+  <img src="docs/img/tribaton-banner.png" alt="Tribaton — One lead. Three AI workers." width="100%">
+</h1>
 
-<h1 align="center">Tribaton · Multi-AI Orchestrator</h1>
+<p align="center">
+  <strong>Tribaton 4.1.1</strong> &nbsp;·&nbsp; Python 3.9+ &nbsp;·&nbsp; Windows, macOS and Linux &nbsp;·&nbsp;
+  <a href="README.tr.md">Türkçe</a>
+</p>
 
-<p align="center"><b>English</b> · <a href="README.tr.md">Türkçe kullanım kılavuzu</a></p>
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp; / &nbsp;
+  <a href="#chat-controls">Chat controls</a> &nbsp; / &nbsp;
+  <a href="#vs-code">VS Code</a> &nbsp; / &nbsp;
+  <a href="#routing">Routing</a> &nbsp; / &nbsp;
+  <a href="#command-reference">Commands</a> &nbsp; / &nbsp;
+  <a href="#dashboard">Dashboard</a>
+</p>
 
-**4.1 · Chat controls.** [VS Code status bar](vscode/README.md) and dashboard Settings now share per-chat pause,
-resume, profile and pending changes. `tribaton chat off` pauses new delegations for this chat.
-Use `tribaton chat on` to resume, `tribaton chat quality` for a profile, or `tribaton chat inherit` to reset.
-Bind the status bar to a specific recorded chat. It does not follow another extension’s active tab.
-Explicit job profiles take precedence over chat, directory and global preferences, in that order.
+**Tribaton coordinates Claude Code, OpenAI Codex and Google Gemini from one chat.**
+Your lead AI breaks a task into jobs, assigns each to an available worker and checks the results.
+You can follow each handoff, compare attempts and pause new work in one chat while the others keep running.
 
-**4.0 · Adaptive routing.** Preview a brief offline with `tribaton plan --brief task.md --kind code`.
-Use `tribaton run feature --tier auto --brief task.md --kind code` to opt in. Settings includes module
-switches, project profiles, usage, rollback and deferred changes. Existing manual tiers remain available.
-[Behavior and limits](docs/ADAPTIVE.md).
+## Quick start
 
-**One lead AI conducts Claude Code, OpenAI Codex and Google Gemini as one team.**
-The lead plans and decides; Tribaton routes each job to the cheapest worker that fits, runs it under a hard time
-limit, falls back when a worker runs out of quota, records time and tokens, and lets you watch every AI live in a
-small watch-tower window.
+The core uses the Python standard library. You can preview routing offline. To run a job, sign in to at least one [worker CLI](#requirements).
 
-![python](https://img.shields.io/badge/python-3.9%2B-blue)
-![os](https://img.shields.io/badge/os-Windows%20%7C%20macOS%20%7C%20Linux-informational)
-![deps](https://img.shields.io/badge/dependencies-none-success)
-![license](https://img.shields.io/badge/license-AGPL--3.0%20%2B%20Commons%20Clause-blue)
-
-**Author / developer:** Soner Çakır · GitHub [@sonerx7](https://github.com/sonerx7)
-
-![One lead. Three AIs. Zero wasted quota.](docs/img/hero.png)
-
-![How it works: brief, pick, run live, check](docs/img/how-it-works.png)
-
-![Overview: what the lead and each AI are doing](docs/img/feature-watch.png)
-
-![Journeys: who does what, and where it moved](docs/img/feature-tree.png)
-
-![Journeys: every job as a connected process](docs/screenshots/timeline.png)
-
-![Chats: every chat in one window](docs/img/feature-sessions.png)
-
-![Settings: speed modes and subagents](docs/img/feature-settings.png)
-
-## Start in one minute
-
-```bash
+```sh
 git clone https://github.com/sonerx7/tribaton-multi-ai-orchestrator.git tribaton
 cd tribaton
-sh install.sh            # Windows: powershell -ExecutionPolicy Bypass -File install.ps1
+python install.py --dry-run
+python install.py
 ```
 
-Open a new terminal, then:
+Use `python3` if that is your Python command. Review the dry run before installing. The [installer](#installation-details)
+updates the command path and connects your lead AI to Tribaton.
 
-1. `tribaton on` (in Claude Code: `/tribaton on`) - checks your AIs and opens the window.
-2. Tell your AI: *"split this work with Tribaton"*. It hands jobs out; you watch them in the window.
-3. `tribaton off` when you are done.
+Open a fresh terminal and try an offline preview.
 
-That is all you need. Everything below is detail.
-
-## Why
-
-The lead model's quota is the expensive one. Bulk reading, research, docs, test drafts and audits do not need it.
-Tribaton sends that work to Gemini and Codex, keeps Claude as the last fallback, and leaves the lead with what only it
-should do: decide, brief and check.
-
-```mermaid
-flowchart LR
-    U([You]) --> L{{Lead AI<br/>Claude · Codex · Gemini}}
-    L -- brief + tier --> T[tribaton run]
-    T -- light --> G1[Gemini Flash]
-    T -- medium --> G2[Gemini Hydrogen]
-    T -- heavy / code --> C[Codex]
-    T -- review / last fallback --> CL[Claude]
-    G1 & G2 & C & CL --> R[(~/.tribaton<br/>jobs · live logs · ledger)]
-    R --> W[[tribaton ui<br/>watch tower]]
-    R --> L
-    L -- tribaton verify --> R
+```sh
+tribaton plan --kind code --text "Review a login permission change"
 ```
 
-## Features
+A permission change is high risk even when it touches one file. With the default profile, the plan recommends
+`heavy` and lists the reasons and model candidates. No worker starts.
 
-- **Weight-based routing** - `light` / `medium` / `heavy` tiers, `--kind code|research|docs|review|...` moves the best
-  fit to the front. Gemini models are matched against what your account really lists; no model name is ever invented.
-- **Lean workers** - workers start without your global instructions, plugins, hooks and MCP servers, with only
-  the tools a job needs: about 87% fewer input tokens for Claude and 77% for Codex on a small job (measured), and no
-  clash with whatever plugins you have installed. A worker can never start Tribaton jobs of its own.
-- **Self-tuning routing** - a model that fails most of its last 5+ runs moves to the back of its tier by itself.
-- **Account switch aware** - when you sign in again or switch accounts, a resting AI rejoins by itself (Tribaton
-  watches the CLI's sign-in files); `tribaton reset --worker codex` or the window's Reactivate button does it by hand.
-- **Half-done work is handed over** - an AI that runs out of quota or time in the middle of a job passes the rest to
-  the next AI with the files it already changed and its last steps, so nothing is redone or lost.
-- **Quota fallback** - a worker that answers `429`, `quota`, `rate limit` or `not logged in` cools down for 30 minutes
-  and the next candidate takes the job, without the lead doing anything.
-- **Hard limits** - every job is killed with its whole process tree 90 s after its time limit.
-- **Watch tower** - a separate app window (Overview, Timeline, History, Settings) with one live panel per AI: the running job, a progress bar against its
-  limit, and the worker's output streaming in a terminal view. Stop, retry on another AI, accept or reject from there.
-- **Board and stats** - a node graph of the lead, the worker lanes, the jobs and their dependencies; per-model success
-  rate, time and tokens; routing suggestions from your own history; an "offloaded from the lead" counter.
-- **Speed modes and subagents** - `normal` (each worker alone), `fast` (workers split jobs with their own subagents
-  and run more jobs at once), `auto` (each worker decides); per-AI subagent mode, subagent cap and parallel-job cap,
-  from the CLI or the window's Settings tab.
-- **Git stays yours** - by default Tribaton runs no git command in your projects. Opt in with `"use_git": true` and
-  every job runs in its own git worktree; its patch is applied only after its check passes or the lead accepts it
-  (`tribaton apply / revert / diff`).
-- **Automatic check** - the brief's `Done when:` command runs by itself after the job: passing marks the job verified,
-  failing hands it to the next AI to fix.
-- **Optional Claude budget** - Tribaton only routes work; it does not ration it. If you want a ceiling, set
-  `claude_daily_tokens` and Claude stops being picked as a worker for the day once it is reached (off by default).
-- **Quiet when off** - with `tribaton off` the hooks do nothing at all.
-- **Auto-delegation** - while Tribaton is on, a Claude lead that tries to start its own subagent for a
-  self-contained job is redirected to Gemini/Codex through `tribaton run` (a hook, no tokens). Lookups and helpers
-  that need the chat's context (`context:` in their description) still run. Switch: Settings > Auto-delegate.
-- **Watch the lead itself** - with Claude Code as the lead, three small hooks show its own work live (editing a
-  file, running tests, starting a helper) next to the jobs it hands out. No AI tokens: the hooks are plain local
-  commands that never write into the chat.
-- **Every chat, one window** - open four editor windows with four chats: each is its own session, all visible in one
-  watch tower, each with its title, lead AI and live job counts.
-- **Many windows, chats and worktrees at once** - all share one state folder safely: logs are written under a lock,
-  two jobs never edit one file, and a git worktree shows as `repo · worktree`.
-- **Edit guard between chats** - a Claude chat about to change a file another chat changed in the last 5 minutes
-  (`edit_hold_min`) is stopped once with a warning, re-reads it and tells you; a second try goes through. A file a
-  running Tribaton job holds stays closed until the job ends. Codex and Gemini leads have no hooks, so no guard.
-- **Codex workers with their own sign-in** - `tribaton codex-login` signs the workers in apart from the Codex editor
-  extension, so a worker can never sign an editor window out (all Codex copies otherwise share one sign-in that is
-  revoked when two renew it at once). Codex starts are also spaced (`codex_start_gap_s`, 15 s).
-- **Lineage tree** - a git-graph of jobs per session: what waited on what, which retry replaced which, race groups,
-  the fallback chain, and the files each job changed.
-- **Second opinion** - `tribaton race` gives the same read-only brief to several AIs at once.
-- **Any of the three can lead** - one protocol ([docs/LEAD.md](docs/LEAD.md)), thin adapters for Claude Code, Codex
-  and Gemini CLI / Antigravity.
-- **Safe by default** - workers never commit or push; git writes and `.env` reads are denied where the CLI allows it;
-  a moved git HEAD raises a warning; the installer checks your global AI rules for conflicts.
-- **Zero dependencies** - Python standard library only. Windows, macOS and Linux; the test suite needs no AI account (`python -m unittest discover -s tests`).
-- **Bilingual window** - English or Turkish, from your system language.
+```sh
+tribaton on --open
+```
 
+Ask your lead AI to **“Use Tribaton to review the changed files and report which tests cover them.”**
+The dashboard shows the lead, active workers and jobs waiting for a dependency.
 
-## 1. Requirements
+![Tribaton overview showing parallel jobs and a quota handoff from Gemini to Claude](docs/screenshots/overview-dark.png)
+
+*Dashboard demo with sample jobs. [Open the light theme screenshot](docs/screenshots/overview-en.png).*
+
+## Chat controls
+
+Give a checkout review the **Quality** profile while documentation stays on **Economy**.
+In **Settings → Chat settings**, select the chat by name and ID. Its switch controls new delegations.
+The separate global settings apply across chats.
+
+![Chat profile selector and confirmation dialog with Queue and Apply options](docs/screenshots/chat-controls.png)
+
+| When jobs are active | What happens |
+| --- | --- |
+| **Queue** | Wait for the listed jobs to finish, then apply the change. |
+| **Apply** | Use the change immediately for new jobs. Already admitted jobs keep their settings. |
+| **Cancel** | Dismiss the prompt or cancel a queued change. |
+
+Run these commands from the chat you want to manage. Use `tribaton chat --list` to find another chat and pass its exact ID with `--session`.
+
+```sh
+tribaton session "Checkout API"
+tribaton chat
+tribaton chat quality
+tribaton chat off
+tribaton chat on
+tribaton chat inherit
+```
+
+The commands above are individual examples. If a change is pending, `tribaton chat cancel --confirm` cancels it
+and `tribaton chat activate --confirm` applies it to new jobs. To interrupt a running job, use `tribaton stop <id>`.
+
+## VS Code
+
+The optional **Tribaton** status bar menu lets you pick a chat, pause or resume delegation, change its profile
+and open its settings. Build the extension from the repository root with Node.js and npm installed.
+
+```sh
+python vscode/package_extension.py
+code --install-extension tribaton-4.1.1.vsix
+```
+
+1. Click **Tribaton** in the status bar. Choose **Sohbet seç** (Select chat).
+2. Match the folder and short ID to the chat you want. The selection stays pinned to the workspace when you switch tabs in another extension.
+3. Choose **Ayarlara git** (Open settings) for the full dashboard. The extension menu is in Turkish. The dashboard supports English and Turkish.
+
+If the client provides no chat ID, Tribaton groups activity by editor window and folder. For separate chats,
+set a different `TRIBATON_SESSION` in each lead process. If discovery fails, set `tribaton.scriptPath` and
+`tribaton.pythonPath` to absolute paths in your VS Code user settings.
+
+## Routing
+
+`--tier auto` scores the brief locally using scope, risk, dependencies and available checks.
+A small read-only lookup may return `keep_with_lead: true`. Your lead can then skip the extra worker.
+
+| Profile | How it handles a job |
+| --- | --- |
+| **Economy** | Allows a light worker for narrowly scoped, checkable edits. |
+| **Balanced** | Defaults to medium for unclear work and escalates high-risk tasks. |
+| **Quality** | Moves complex tasks to the heavy tier sooner. |
+
+For automatic jobs, an explicit `--profile` wins over the chat profile, then the project profile, then the global default.
+Use `--tier light`, `medium` or `heavy` to select the tier yourself. **Speed** controls parallelism and helpers independently.
+
+For example, set a project override, then preview and run a [trusted brief](#command-reference).
+
+```sh
+tribaton modules --profile balanced
+tribaton modules --profile quality --directory .
+tribaton plan --brief task.md --kind code
+tribaton run checkout-tests --tier auto --kind code --brief task.md
+```
+
+[See chat and global profiles](docs/screenshots/chat-settings-en.png) · [Read the adaptive routing guide](docs/ADAPTIVE.md) · [View the routing table](config/routing.json)
+
+## What happens during a job
+
+- **Delegation.** The lead writes a [brief](#command-reference) with allowed files, the goal and a check.
+  `--kind` prioritizes a suitable worker. `--worker` pins the starting provider.
+- **Recovery.** An unpinned job can switch workers after a quota error or timeout. A handoff includes changed paths and recent steps.
+  A pinned job reports an unavailable worker instead of silently starting on another provider.
+- **Verification.** Tribaton runs the first backticked command on the `Done when:` line.
+  A failed check can trigger another attempt. A dependent job cannot proceed on a failed check without acceptance.
+- **Review.** Inspect the report, per-attempt usage and files before accepting work. With `"use_git": true` and isolation enabled,
+  a worker edits a separate worktree. You can inspect, apply or revert its patch. Git integration is off by default.
+
+<details>
+<summary><b>Additional controls and safeguards</b></summary>
+
+- **Retries and second opinions.** `tribaton retry` preserves the original automatic routing options.
+  `tribaton race` compares independent workers on a read-only brief with `Edit: none`.
+- **Overlapping work.** Jobs with overlapping declared edit paths wait for one another.
+  The Claude Code edit guard can warn about recent edits in another chat.
+- **History.** Automatic routing can optionally favor a model with lower recorded token use and an equally good verification rate within a tier.
+  The older `auto_route` heuristic only affects manual tiers.
+- **Quota.** A resting worker can rejoin after a change of account. Use `tribaton reset --worker codex` to reactivate it manually.
+  `claude_daily_tokens` limits Claude worker selection. Its default value of zero disables the cap.
+- **Codex sign-in.** `tribaton codex-login` lets workers use a separate sign-in from the editor.
+- **Claude Code hooks.** With `tribaton on` and Auto-delegate enabled, eligible helper jobs can be redirected through Tribaton.
+  Lookups and descriptions starting with `context:` stay with the lead.
+- **Usage.** Reported tokens include worker attempts and exclude the lead chat. Missing measurements are shown separately.
+  Compare verified jobs of similar scope before estimating savings.
+
+</details>
+
+## Requirements
 
 | Needed | For | Check |
 | --- | --- | --- |
@@ -153,7 +174,7 @@ Worker CLIs (whatever is installed is used; none is mandatory):
 With `agy` present, Tribaton picks Gemini models (Neon / Hydrogen / Flash) from your account's list. Without it, or
 when it lists no models, the Gemini CLI is used.
 
-## 2. Install in one command
+## Installation details
 
 ```bash
 git clone https://github.com/sonerx7/tribaton-multi-ai-orchestrator.git tribaton
@@ -172,13 +193,13 @@ macOS / Linux:
 sh install.sh
 ```
 
-The installer does exactly this and nothing else:
+### What the installer changes
 
 - **Checks your global AI rules** in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` and
   `~/AGENTS.md` for rules that clash with Tribaton (for example "use Codex only when I say so"). It prints each with
   its file and line. An AI limited by such a rule is disabled in `~/.tribaton/routing.json`; your global files are
   never changed. Keep it on anyway with `--allow codex`.
-- Puts `tribaton` (and the short `tb`) on your PATH: Windows user PATH, or a link in `~/.local/bin`.
+- Adds the Windows launchers to your user PATH or links `tribaton` in `~/.local/bin` on macOS and Linux.
 - Writes the lead adapter for each AI, a short pointer to [docs/LEAD.md](docs/LEAD.md):
 
   | AI | Where | How |
@@ -187,8 +208,8 @@ The installer does exactly this and nothing else:
   | Codex | `~/.codex/AGENTS.md` | a `<!-- tribaton:begin -->` ... `<!-- tribaton:end -->` block; the rest of the file is kept |
   | Gemini CLI / Antigravity | `~/.gemini/GEMINI.md` | the same marked block |
 
-- Adds three Claude Code hooks (`UserPromptSubmit`, `PostToolUse`, `Stop`) to `~/.claude/settings.json`, next to
-  your own hooks, which are left untouched; a backup is kept as `settings.json.tribaton-backup`. `--uninstall`
+- Registers Claude Code hooks for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and `SubagentStop` to `~/.claude/settings.json`, next to
+  your existing hooks. A backup is kept as `settings.json.tribaton-backup`. `--uninstall`
   removes them.
 - Runs `tribaton doctor` to show which AIs can work right now.
 
@@ -196,7 +217,7 @@ Options: `--only claude,codex`, `--dry-run`, `--allow codex,gemini`, `--uninstal
 entry; your history in `~/.tribaton` stays). Open a new terminal afterwards.
 
 <details>
-<summary><b>3. Let your AI install it</b></summary>
+<summary><b>Let your AI install it</b></summary>
 
 
 Clone the repo, open your AI (Claude Code, Codex or Gemini CLI) in that folder and paste:
@@ -204,7 +225,7 @@ Clone the repo, open your AI (Claude Code, Codex or Gemini CLI) in that folder a
 > This folder is Tribaton, a system where a lead AI hands jobs to Claude, Codex and Gemini workers. Read README.md.
 > Then: (1) confirm Python 3.9+ with `python --version`. (2) Run `python install.py --dry-run` and show me the output,
 > including the global rule check. (3) If I approve, run `python install.py`. (4) For every `NO` line in
-> `python tribaton.py doctor`, tell me the fix from section 9 of the README; sign-in steps are mine to do, never ask
+> `python tribaton.py doctor`, tell me the fix from the Troubleshooting section of the README; sign-in steps are mine to do, never ask
 > me for a password or key. (5) Run `python -m unittest discover -s tests` and report the result.
 
 After that, tell any of your AIs "split this work with Tribaton"; the adapter makes it read the protocol.
@@ -212,7 +233,7 @@ After that, tell any of your AIs "split this work with Tribaton"; the adapter ma
 </details>
 
 <details>
-<summary><b>4. Manual install per AI</b></summary>
+<summary><b>Manual installation per AI</b></summary>
 
 
 `<TRIBATON>` is the full path of the repo folder, with forward slashes (for example `C:/Users/me/tribaton`).
@@ -232,16 +253,18 @@ After that, tell any of your AIs "split this work with Tribaton"; the adapter ma
 
 </details>
 
-## 5. Usage
+## Command reference
 
-Start and stop it with one word (in Claude Code: `/tribaton on`, `/tribaton off`):
+In Claude Code, use `/tribaton on` and `/tribaton off`. From a terminal, use the following commands.
 
 ```bash
-tribaton on        # checks the AIs, starts the window, prints http://127.0.0.1:7337/
+tribaton on        # check workers and start the local server and hooks
+tribaton on --open # also open the dashboard
+tribaton ui --settings  # jump directly to chat and global settings
 tribaton off       # stops the window server; running jobs finish on their own
 ```
 
-The lead runs the rest itself; you can too.
+Use these commands directly or let the lead run them.
 
 ```bash
 tribaton doctor                                   # which AIs are up, which models they list
@@ -266,14 +289,14 @@ tribaton reset                                    # clear quota cooldowns
 tribaton clean --days 7                           # delete finished history older than 7 days (also: --session ID, --all)
 ```
 
-The brief (at most ~40 lines):
+Save a brief as `task.md` in the project. Replace the placeholders and choose a trusted check command for your project.
 
 ```
 Goal: <one sentence, the result wanted>
 Read: <exact files or folders>
 Edit: <the only files or folders the worker may change; "none" for a read-only job>
 Do not: <what to skip>
-Done when: <a command the worker runs and its expected result>
+Done when: `python -m unittest discover -s tests` passes
 Report: <what the final message must hold>
 ```
 
@@ -283,7 +306,7 @@ board draws the dependency.
 
 The full lead protocol: [docs/LEAD.md](docs/LEAD.md).
 
-## 6. The watch tower
+## Dashboard
 
 ```bash
 tribaton ui                 # app window, 460x760
@@ -297,26 +320,19 @@ tribaton ui --stop          # stop the background window server (jobs keep runni
 | --- | --- | --- |
 | ![overview](docs/screenshots/flow.png) | ![journeys](docs/screenshots/timeline.png) | ![history](docs/screenshots/history.png) |
 
-- **Overview** - the lead's story (what it works on, what it does now, where each job went) on a sliding line; worker cards below, a running job opens its live steps in place.
-- **Sessions bar** - one chip per lead chat (every editor window and chat that uses Tribaton): title, lead AI, app,
-  running and queued counts. Pick one to filter every view.
-- **Flow** - the lead, the three AIs and the jobs moving between them; click a job for its whole path. The lineage of jobs: dependencies, retries, races, fallback chains and changed files; click a node to
-  jump along its links.
-- **Settings** - speed mode and per-AI subagent mode, subagent cap and parallel-job cap. Claude's "off" is enforced
-  (its subagent tool is blocked); for Codex and Gemini it is an instruction in the brief.
-- **Board** - the lead, a lane per AI, every job as a node, dependency arrows and race groups. Click a node for its
-  report, tokens and tries.
-- **History** - every job in a table, with today's numbers on top: jobs, success rate, tokens kept off the lead.
-- Desktop notification when a job ends (the bell asks for permission once). English or Turkish from your system
-  language, switchable.
+- **Overview** shows the current lead, worker activity and live progress.
+- **Journeys** shows dependencies, retries, handoffs and changed files.
+- **History** lists results and reported token usage.
+- **Settings** controls [chat and global profiles](docs/screenshots/chat-settings-en.png), modules, alerts and worker limits.
 
-The server listens on `127.0.0.1:7337` only (`TRIBATON_PORT` changes it) and starts in the background with the first
-`tribaton ui`. Actions need a custom header, so other web pages cannot trigger them.
-**Inside VS Code:** `Ctrl+Shift+P` > `Simple Browser: Show` > `http://127.0.0.1:7337`.
-With sample data: open `ui/index.html?demo=1` in a browser.
+Choose a chat in the sidebar to filter activity. Open a job to inspect the report and individual attempts.
+Use the bell for desktop notifications and the language switch for English or Turkish.
+
+The server listens on `127.0.0.1:7337` by default. Set `TRIBATON_PORT` to change the port.
+Explore the dashboard demo locally by opening `ui/index.html?demo=1` in a browser.
 
 <details>
-<summary><b>7. Routing</b></summary>
+<summary><b>Default models, time limits and token measurements</b></summary>
 
 
 `config/routing.json` (a personal copy in `~/.tribaton/routing.json` wins when present):
@@ -325,15 +341,15 @@ With sample data: open `ui/index.html?demo=1` in a browser.
 | --- | --- | --- |
 | `light` | lookups, lists, format changes, simple checks | Gemini Flash > Gemini CLI > Claude Haiku |
 | `medium` | routine code, docs, audits, research | Gemini Hydrogen > Codex (medium) > Claude Sonnet |
-| `heavy` | multi-step work that needs planning, critique | Codex (high) > Gemini Neon/Hydrogen > Claude Opus |
+| `heavy` | multi-step work that needs planning, critique | Codex (high) > Gemini Neon/Hydrogen > Claude Sonnet |
 
-Each tier also sets the effort and the subagents' model, so light work never runs on expensive settings:
+Default effort and helper models vary by tier.
 
 | Tier | Claude | Codex | Gemini | Subagents (Claude) | Time limit |
 | --- | --- | --- | --- | --- | --- |
 | `light` | Haiku, effort low | - | Flash medium | Haiku | 10 min |
 | `medium` | Sonnet, effort medium | default model, effort medium | Hydrogen high | Haiku | 20 min |
-| `heavy` | Opus, effort high | default model, effort high | Neon / Hydrogen xhigh | Sonnet | 30 min |
+| `heavy` | Sonnet, effort high | default model, effort high | Neon / Hydrogen xhigh | Haiku | 30 min |
 
 `--effort low|medium|high|xhigh|max` overrides the level for one job. Codex and Gemini cannot be told which model
 their own subagents use; the brief asks them to use their cheapest one.
@@ -346,11 +362,12 @@ their own subagents use; the brief asks them to use their cheapest one.
 
 - Codex runs on your account's default model; put a model id in its `"model"` field to pin one.
 - Gemini models are regex lists (`neon-high$|neon|hydrogen-high$`) matched against `agy models`.
-- A Claude worker spends the same quota as a Claude lead, so it is the last fallback in every tier.
+- Claude shares quota with a Claude lead. The default order puts it last unless the job kind or a worker pin changes the order.
 - Turn an AI off: `"enabled": {"codex": false}`.
 - `tribaton stats` reads your history and suggests moving an unreliable model down or a reliable one up.
 
-Measured on the author's machine (2026-11-30, one tiny "say ok" prompt, Haiku / Sol low):
+The author measured a single “say ok” prompt on 2026-11-30 with Haiku and Sol low.
+These numbers describe startup overhead for that prompt. They do not predict savings on a project.
 
 | Worker | Full profile | Lean profile (default) | Saved |
 | --- | --- | --- | --- |
@@ -363,23 +380,23 @@ Real small jobs through Tribaton (write a file, verify it): Claude 120k -> 27.7k
 </details>
 
 <details>
-<summary><b>8. Safety</b></summary>
+<summary><b>Safety</b></summary>
 
 
 - **No worker ever commits, pushes, tags, merges or opens a pull request.** The rule text is prepended to every brief
   ([rules/WORKER_RULES.md](rules/WORKER_RULES.md)). For Claude, git writes are also blocked with `--disallowedTools`;
   for Antigravity with the deny list in [config/agy-settings.json](config/agy-settings.json). Codex and Gemini CLI
   have the rule text and their own sandbox. A git HEAD that moves during a job raises a warning in the feed.
-- Workers never read `.env` files (deny lists for Claude and Antigravity). Never put a key, a `.env` value or personal
+- The worker rules prohibit reading `.env` files. Claude and Antigravity also use deny lists. Never put a key, a `.env` value or personal
   data in a brief.
-- Workers run headless without asking for permission; that is what headless mode requires. The real limit is the
-  brief's `Edit` line and the lead's diff check, which is why `verify` is never skipped.
-- `race` refuses to start without `--readonly`: racers share the working directory.
+- Workers run unattended. The `Edit` line describes scope. Review the diff and use isolation for risky edits.
+  Only pass trusted briefs because `Done when:` commands run in a shell.
+- `race` requires both `--readonly` and `Edit: none` because participants share the working directory.
 
 </details>
 
 <details>
-<summary><b>9. Troubleshooting</b></summary>
+<summary><b>Troubleshooting</b></summary>
 
 
 | Symptom | Fix |
@@ -397,7 +414,7 @@ Real small jobs through Tribaton (write a file, verify it): Claude 120k -> 27.7k
 </details>
 
 <details>
-<summary><b>10. Layout and extending</b></summary>
+<summary><b>Repository layout and tests</b></summary>
 
 
 ```
@@ -408,11 +425,16 @@ config/agy-settings.json    Antigravity deny list
 rules/WORKER_RULES.md       prepended to every job
 docs/LEAD.md                the lead protocol (single source; adapters point here)
 adapters/{claude,codex,gemini}/   lead adapters
-ui/                         the watch tower (no libraries)
+ui/                         dashboard (no libraries)
+vscode/                     VS Code status bar and local VSIX packager
 install.py / .ps1 / .sh     installer with the global rule check
-tests/                      unit + end-to-end tests with fake workers: python -m unittest discover -s tests
+tests/                      isolated workers, dashboard and extension tests
 ~/.tribaton/                state: jobs/<id>/{job.json,brief.md,raw.txt,out.txt}, events.jsonl, ledger.tsv, workers.json
 ```
+
+Run the offline Python suite with `python -m unittest discover -s tests`. For the UI and editor command tests,
+use `node tests/test_optimizer_ui.js` and `node tests/test_vscode.js`. With Playwright and Chromium installed,
+`python tests/browser_smoke.py` checks the dashboard using an isolated state directory and sample jobs.
 
 Adding an AI: a branch in `probe`, `build_cmd` and `parse_output` in `tribaton.py`, candidate rows in
 `routing.json`, an adapter in `adapters/<ai>/`, and a `TARGETS` entry in `install.py`. `TRIBATON_BIN_<NAME>`
@@ -422,4 +444,4 @@ overrides any worker's command, which is how the tests run without an AI account
 
 ---
 
-**Tribaton** · created and developed by **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · Licensed under [AGPL-3.0 with the Commons Clause](LICENSE): free to use, study and improve; every changed or hosted copy must stay open source under the same terms; selling it, or a service built on it, is not allowed.
+**Tribaton** · Created by **Soner Çakır** ([@sonerx7](https://github.com/sonerx7)) · © 2026 · Licensed under [AGPL-3.0 with the Commons Clause](LICENSE): free to use, study and improve; every changed or hosted copy must stay open source under the same terms; selling it, or a service built on it, is not allowed.
