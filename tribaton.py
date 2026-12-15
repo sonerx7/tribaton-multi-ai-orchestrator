@@ -34,9 +34,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import urllib.request
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlencode
 
-VERSION = "4.0.0"
+VERSION = "4.1.1"
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -202,7 +202,8 @@ def effective_settings(raw: dict) -> dict:
         w["max_parallel"] = max(1, min(int(w["max_parallel"]), 20))  # up to 20 jobs at once per AI
         out["workers"][wid] = w
     out.update(optimizer=opt.policy(raw.get("optimizer", {})), revision=raw.get("revision", 0),
-               version=raw.get("version", 0), pending=raw.get("pending"), rollback="previous" in raw)
+               version=raw.get("version", 0), pending=raw.get("pending"), rollback="previous" in raw,
+               chats=raw.get("chats", {}))
     return out
 
 
@@ -229,18 +230,33 @@ def settings_transaction():
                 apply_config(raw, pending["config"], "drained")
             else:
                 pending["remaining"] = remaining
+        drained = []
+        for sid, entry in raw.get("chats", {}).items():
+            pending = entry.get("pending")
+            if pending:
+                remaining = blockers(pending["ids"])
+                if remaining:
+                    pending["remaining"] = remaining
+                else:
+                    entry.update(pending.pop("target"))
+                    entry.pop("pending")
+                    entry["revision"] += 1
+                    drained.append(sid)
+        if drained:
+            save_json(SETTINGS, raw)
+            event("note", f"applied pending changes for {len(drained)} chat(s)")
         yield raw
 
 
 def settings() -> dict:
     raw = read_settings()
-    if raw.get("pending"):
+    if raw.get("pending") or any(chat.get("pending") for chat in raw.get("chats", {}).values()):
         with settings_transaction() as raw:
             return effective_settings(raw)
     return effective_settings(raw)
 
 
-def blockers(ids=None, worker=None):
+def blockers(ids=None, worker=None, session=None):
     files = (job_path(jid) for jid in ids) if ids is not None else JOBS.glob("*/job.json")
     result = []
     for path in files:
@@ -248,6 +264,8 @@ def blockers(ids=None, worker=None):
         if job is None and path.exists():
             raise ValueError("cannot establish job state")
         if not job or job.get("status") not in ("queued", "running"):
+            continue
+        if session is not None and job.get("session") != session:
             continue
         if worker and job.get("worker") != worker and job.get("status") == "running":
             continue
@@ -373,6 +391,119 @@ def subagent_text(w: dict) -> str:
             f"{n} at a time; for a small job, work alone. Never let two of them edit the same file." + cheap)
 
 
+def session_key(sid):
+    """Use an exact key, never a title, prefix, guessed active tab or truncated identifier."""
+    if not isinstance(sid, str) or not sid.strip() or re.search(r"[\x00-\x1f\x7f]", sid):
+        raise ValueError("invalid session id")
+    return sid if len(sid) <= 80 else "id-" + hashlib.sha256(sid.encode()).hexdigest()
+
+
+def chat_state(st, sid):
+    return {"enabled": True, "profile": "inherit", "revision": 0, **st.get("chats", {}).get(session_key(sid), {})}
+
+
+def require_chat(st, sid):
+    chat = chat_state(st, sid)
+    if not chat["enabled"]:
+        raise ValueError("Tribaton paused for this chat. Continue directly without delegating.")
+    return chat
+
+
+def chat_options(st, sid, wd, profile=None):
+    chat = require_chat(st, sid)
+    override = profile or (chat["profile"] if chat["profile"] != "inherit" else None)
+    return opt.snapshot(st["optimizer"], os.path.normcase(str(wd)), override)
+
+
+def change_chat(body):
+    """Chat changes have independent revisions and never block unrelated chats or global settings."""
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    sid = session_key(body.get("session"))
+    action = body.get("action", "defer")
+    if action not in ("preview", "defer", "force", "activate", "cancel"):
+        raise ValueError("unknown chat action")
+    with settings_transaction() as raw:
+        row = chat_state(raw, sid)
+        revision = row["revision"]
+        if type(body.get("revision")) is not int or body["revision"] != revision:
+            raise ValueError("stale chat revision")
+        if action in ("force", "activate", "cancel") and body.get("confirm") is not True:
+            raise ValueError("confirmation required")
+        if action in ("activate", "cancel"):
+            if not row.get("pending"):
+                raise ValueError("no pending chat change")
+            pending = row.pop("pending")
+            if action == "activate":
+                row.update(pending["target"])
+        else:
+            if row.get("pending"):
+                raise ValueError("pending chat change exists")
+            target = {k: body.get(k, row[k]) for k in ("enabled", "profile")}
+            if type(target["enabled"]) is not bool or target["profile"] not in opt.PROFILES + ("inherit",):
+                raise ValueError("invalid chat mode")
+            if all(row[k] == v for k, v in target.items()):
+                return row
+            ids = blockers(session=sid)
+            if action == "preview":
+                return dict(row, risk={"ids": ids, "target": target})
+            if ids and action == "defer":
+                row["pending"] = {"ids": ids, "target": target, "queued": now()}
+            else:
+                row.update(target)
+        row["revision"] = revision + 1
+        raw.setdefault("chats", {})[sid] = row
+        save_json(SETTINGS, raw)
+        event("note", f"chat {sid[:12]} {action}: " + ("pending" if row.get("pending") else
+              row["profile"] if row["enabled"] else "paused"))
+        return row
+
+
+def chat_directory():
+    """Minimal local editor feed. No prompts, transcripts, tool calls or worker probes."""
+    st = settings()
+    named = load_json(SESSIONS, {})
+    jobs = all_jobs(read_only=True)
+    paths = {j.get("session"): j.get("workdir") for j in reversed(jobs)}
+    rows = []
+    for item in sessions(jobs):
+        sid = item["id"]
+        if sid == "unknown":
+            continue
+        folder = named.get(sid, {}).get("cwd") or paths.get(sid) or ""
+        profile = opt.snapshot(st["optimizer"], os.path.normcase(folder))["profile"]
+        rows.append({**{k: item.get(k) for k in ("id", "title", "lead", "project", "scope", "running", "queued")},
+                     "folder": folder, "defaultProfile": profile, "chat": chat_state(st, sid)})
+    return {"version": VERSION, "hooks": ON_FLAG.exists(), "chats": rows, "home": str(HOME.resolve()),
+            "optimizer": st["optimizer"]["enabled"], "routing": st["optimizer"]["routing"]}
+
+
+def cmd_chat(a):
+    if a.request:
+        result = change_chat(json.loads(sys.stdin.buffer.read().decode("utf-8")))
+    elif a.list:
+        result = chat_directory()
+    else:
+        sid = session_key(a.session or current_session()["id"])
+        row = chat_state(settings(), sid)
+        if a.mode:
+            body = dict(session=sid, revision=row["revision"], confirm=a.confirm)
+            if a.mode in ("activate", "cancel"):
+                body["action"] = a.mode
+            elif a.mode in ("on", "off"):
+                body["enabled"] = a.mode == "on"
+            else:
+                body["profile"] = a.mode
+            if a.force:
+                if "action" in body:
+                    raise ValueError("use --force only with a new mode")
+                body["action"] = "force"
+            row = change_chat(body)
+        result = dict(session=sid, **row)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def current_session() -> dict:
     """Which lead chat is calling. Many editor windows and chats share one ~/.tribaton; this keeps them apart.
     TRIBATON_SESSION wins; else the lead CLI's own session id; else the editor window plus the folder."""
@@ -380,13 +511,17 @@ def current_session() -> dict:
     lead = ("claude" if env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID") else
             "codex" if any(k.startswith("CODEX_") for k in env) else
             "gemini" if any(k.startswith(("GEMINI_CLI", "ANTIGRAVITY")) for k in env) else "")
-    sid = env.get("TRIBATON_SESSION") or env.get("CLAUDE_CODE_SESSION_ID") or env.get("CODEX_SESSION_ID") or ""
+    sid = (env.get("TRIBATON_SESSION") or env.get("CLAUDE_CODE_SESSION_ID") or env.get("CODEX_SESSION_ID")
+           or env.get("CODEX_THREAD_ID") or env.get("GEMINI_CLI_SESSION_ID") or env.get("ANTIGRAVITY_SESSION_ID") or "")
+    scope = "chat" if sid else "window"
     if not sid:
         window = env.get("VSCODE_PID") or env.get("TERM_SESSION_ID") or env.get("WT_SESSION") or ""
-        sid = f"{lead or 'shell'}-{Path.cwd().name}-{window}".rstrip("-")
+        folder = os.path.normcase(str(Path.cwd().resolve()))
+        key = hashlib.sha256(f"{folder}|{window}".encode()).hexdigest()[:16]
+        sid = f"{lead or 'shell'}-{Path.cwd().name[:40]}-{key}"
     app = ("VS Code" if env.get("VSCODE_PID") or env.get("TERM_PROGRAM") == "vscode" else
            env.get("TERM_PROGRAM") or "terminal")
-    return {"id": sid[:80], "lead": lead, "app": app}
+    return {"id": session_key(sid), "lead": lead, "app": app, "scope": scope}
 
 
 def project_name(cwd: str) -> str:
@@ -438,10 +573,12 @@ def chat_title(transcript: str) -> str:
 
 def name_session(title: str) -> dict:
     sess = current_session()
-    with file_lock(SESSIONS):
+    with file_lock(SESSIONS) as held:
+        if not held:
+            raise ValueError("session registry busy")
         data = load_json(SESSIONS, {})
-        data[sess["id"]] = {"title": title[:80], "title_src": "user", "lead": sess["lead"], "app": sess["app"],
-                            "cwd": str(Path.cwd()), "named": now()}
+        data.setdefault(sess["id"], {}).update(title=title[:80], title_src="user", lead=sess["lead"], app=sess["app"],
+                                               scope=sess["scope"], cwd=str(Path.cwd()), named=now())
         save_json(SESSIONS, data)
     return {**sess, "title": title}
 
@@ -459,6 +596,7 @@ def sessions(jobs: list) -> list:
                                   "app": j.get("session_app") or (named.get(sid) or {}).get("app", ""),
                                   "project": j.get("project", ""), "first": j.get("created"), "jobs": 0,
                                   "running": 0, "queued": 0, "failed": 0})
+        r["scope"] = j.get("session_scope", "chat")
         r["last"] = j.get("ended") or j.get("started") or j.get("created")
         r["jobs"] += 1
         st = j.get("status")
@@ -473,6 +611,7 @@ def sessions(jobs: list) -> list:
                               "queued": 0, "failed": 0})
     for sid, r in rows.items():  # the lead's own phase (`tribaton step`), shown even when it sends no jobs
         n = named.get(sid) or {}
+        r["scope"] = n.get("scope") or r.get("scope", "chat")
         r["step"], r["step_t"], r["steps"] = n.get("step", ""), n.get("step_t"), n.get("steps", [])
         # live activity of the lead itself, from the Claude Code hook (`tribaton hook`)
         for k in ("busy", "doing", "doing_t", "task", "task_t", "activity", "helpers"):
@@ -781,7 +920,7 @@ def with_effort(c: dict, effort: str) -> dict:
     return c
 
 
-def candidates(tier: str, kind: str = "", only: str = "") -> list[dict]:
+def candidates(tier: str, kind: str = "", only: str = "", legacy_order=True) -> list[dict]:
     cfg = config()
     tiers = cfg.get("tiers", {})
     if tier not in tiers:
@@ -794,16 +933,16 @@ def candidates(tier: str, kind: str = "", only: str = "") -> list[dict]:
         # a forced worker outside this tier still gets a model from the routing table, never the CLI's default
         same = [dict(c) for t in tiers.values() for c in t if c["worker"] == only]
         cands = [c for c in cands if c["worker"] == only] or same[:1] or [{"worker": only, "model": ""}]
-    if cfg.get("auto_route", True):
+    if legacy_order and cfg.get("auto_route", True):
         weak = {r["worker"] for r in stats()["rows"] if r["runs"] >= 5 and r["rate"] < 0.5}
         cands.sort(key=lambda c: c["worker"] in weak)  # stable: proven workers keep their order
     return cands
 
 
-def pick(tier: str, kind: str = "", only: str = "", skip: set | None = None, effort: str = "") -> list[dict]:
+def pick(tier: str, kind: str = "", only: str = "", skip: set | None = None, effort: str = "", legacy_order=True) -> list[dict]:
     """All runnable candidates, best first, each with a concrete model."""
     ws, out, over = workers(), [], None
-    for c in (with_effort(c, effort) for c in candidates(tier, kind, only)):
+    for c in (with_effort(c, effort) for c in candidates(tier, kind, only, legacy_order)):
         w = ws.get(c["worker"], {})
         if c["worker"] == "claude":  # Claude workers share the lead's quota: a daily cap (read only when needed)
             over = claude_over_budget() if over is None else over
@@ -935,7 +1074,8 @@ def worker_env() -> dict:
     env = dict(os.environ)
     for k in list(env):
         if k == "CLAUDECODE" or k.startswith(("CLAUDE_CODE_", "CLAUDE_PID", "CLAUDE_AGENT_SDK", "CLAUDE_EFFORT",
-                                              "VSCODE_IPC", "CODEX_SESSION", "TRIBATON_SESSION")):
+                                              "VSCODE_IPC", "CODEX_SESSION", "CODEX_THREAD_ID", "TRIBATON_SESSION",
+                                              "GEMINI_CLI_SESSION_ID", "ANTIGRAVITY_SESSION_ID")):
             env.pop(k)
     env.pop("ENABLE_IDE_INTEGRATION", None)
     if codex_worker_home():  # Codex workers use their own sign-in, never the editor extension's
@@ -1657,12 +1797,18 @@ def new_id() -> str:
     return f"{dt.datetime.now():%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
 
 
+def job_succeeded(job: dict) -> bool:
+    """Final acceptance is authoritative. An unverified run with a failed check is not usable."""
+    return job.get("status") == "verified" or (
+        job.get("status") == "done" and (job.get("check") or {}).get("passed") is not False)
+
+
 def cmd_run(a) -> int:
     """Run a job; whatever goes wrong, the job never stays 'queued' or 'running' with no runner behind it."""
     try:
         return run_job(a)
     except BaseException as exc:
-        jid = getattr(a, "id", None)
+        jid = getattr(a, "_owned_job", None)
         if jid and job_path(jid).exists():
             job = load_json(job_path(jid), {})
             if job.get("status") in ("queued", "running"):
@@ -1671,8 +1817,8 @@ def cmd_run(a) -> int:
                 event("end", f"failed: runner error {type(exc).__name__}", jid)
         raise
     finally:
-        if getattr(a, "id", None):
-            release_edits(a.id)
+        if getattr(a, "_owned_job", None):
+            release_edits(a._owned_job)
             with contextlib.suppress(OSError, ValueError):
                 settings()  # drain pending switches even when the dashboard is closed
 
@@ -1686,15 +1832,16 @@ def cmd_plan(a):
     wd = Path(a.workdir or os.getcwd()).resolve()
     brief = Path(a.brief).read_text(encoding="utf-8") if a.brief else a.text
     st = settings()
-    options = opt.snapshot(st["optimizer"], os.path.normcase(str(wd)), a.profile)
+    sid = session_key(a.session or current_session()["id"])
+    options = chat_options(st, sid, wd, a.profile)
     job = dict(kind=a.kind or "", edit=edit_paths(brief), readonly=bool(re.search(r"^\s*Edit\s*:\s*none\b", brief, re.M | re.I)),
                after=[x for x in (a.after or "").split(",") if x])
     decision = assess_job(a, job, wd, brief, options)
     # A preview must never start or probe a worker.
-    choices = candidates(decision["tier"], job["kind"], a.worker or "")
+    choices = candidates(decision["tier"], job["kind"], a.worker or "", legacy_order=False)
     decision["candidates"] = [{k: c.get(k) for k in ("worker", "model", "effort")}
                               for c in (with_effort(c, a.effort or "") for c in choices)]
-    decision["settings_version"] = st["version"]
+    decision.update(settings_version=st["version"], session=sid, chat_revision=chat_state(st, sid)["revision"])
     print(json.dumps(decision, ensure_ascii=False))
     return 0
 
@@ -1703,7 +1850,16 @@ def admit(a, job, wd, brief, cfg):
     """Persist the snapshot and the queued job atomically with respect to settings changes."""
     with settings_transaction() as raw:
         st = effective_settings(raw)
-        options = opt.snapshot(st["optimizer"], os.path.normcase(str(wd)), a.profile)
+        options = chat_options(st, job["session"], wd, a.profile)
+        jid = job["id"]
+        # Two runners can have passed their initial ID check before reaching the admission lock.
+        if job_path(jid).exists():
+            raise ValueError("duplicate job id")
+        (JOBS / jid).mkdir(parents=True, exist_ok=True)
+        a._owned_job = jid
+        (JOBS / jid / "brief.md").write_text(brief, encoding="utf-8")
+        job.update(chat_revision=chat_state(st, job["session"])["revision"], requested_effort=a.effort,
+                   requested_profile=a.profile, requested_scope=a.scope, requested_minutes=a.minutes)
         auto = a.tier == "auto"
         job.update(settings_version=st["version"], policy=options, worker_limits=st["workers"], auto=auto)
         if auto:
@@ -1739,7 +1895,11 @@ def run_job(a) -> int:
     if not brief:
         raise SystemExit("give --brief FILE or --text '...'")
     wd = Path(a.workdir or os.getcwd()).resolve()
-    jid = a.id = a.id or new_id()
+    jid = a.id or new_id()
+    if not re.fullmatch(r"[\w-]+", jid) or job_path(jid).exists():
+        a.id = None
+        raise ValueError("invalid or duplicate job id")
+    a.id = jid
     job = {"id": jid, "name": a.name, "project": a.project or project_name(str(wd)) or wd.name, "tier": a.tier, "kind": a.kind or "",
            "worker": "", "model": "", "status": "queued", "after": [x for x in (a.after or "").split(",") if x], "group": a.group or "",
            "retry_of": a.retry_of or "", "edit": edit_paths(brief),
@@ -1749,14 +1909,12 @@ def run_job(a) -> int:
            "runner_pid": os.getpid()}
     sess = current_session()
     if a.session:
-        sess["id"] = a.session
-    job.update(session=sess["id"], session_lead=sess["lead"], session_app=sess["app"])
+        sess.update(id=session_key(a.session), scope="chat")
+    job.update(session=sess["id"], session_lead=sess["lead"], session_app=sess["app"], session_scope=sess["scope"])
     if not job["retry_of"]:  # the lead re-issued a failed job by hand ("x-r2", "x-retry" or the same brief): link them
         job["retry_of"] = find_earlier_try(job, brief)
         if job["retry_of"]:
             event("note", f"new try of {job['retry_of']}", jid)
-    (JOBS / jid).mkdir(parents=True, exist_ok=True)
-    (JOBS / jid / "brief.md").write_text(brief, encoding="utf-8")
     outcome = admit(a, job, wd, brief, cfg)
     if outcome is not None:
         return outcome
@@ -1776,7 +1934,7 @@ def run_job(a) -> int:
             if st in FINAL and iso_state in ("reverted", "discarded"):
                 st = iso_state  # its changes never reached the user's tree: nothing to build on
             if st in FINAL:
-                if st not in ("done", "verified"):  # building on a failed job would waste a worker
+                if st not in ("done", "verified") or not job_succeeded(dj):  # building on a failed job would waste a worker
                     why = f"dependency {dj.get('name') or dep} did not succeed ({st})"
                     job.update(status="failed", ended=now(), summary=why)
                     save_job(job)
@@ -1833,23 +1991,17 @@ def run_job(a) -> int:
                     event("end", "failed: could not set up its own copy of the repository", jid)
                     break
                 head0, before = git_head(run_wd), git_changes(run_wd)
-        cands = pick(a.tier, a.kind or "", a.worker or "", tried, a.effort or "")
+        cands = pick(a.tier, a.kind or "", a.worker or "", tried, a.effort or "", legacy_order=not job["auto"])
         if not budget_seen:  # say once why Claude is left out today
             budget_seen = True
-            if any(c["worker"] == "claude" for c in candidates(a.tier, a.kind or "", a.worker or "")) \
+            if any(c["worker"] == "claude" for c in candidates(a.tier, a.kind or "", a.worker or "", legacy_order=False)) \
                     and claude_over_budget():
                 event("note", CLAUDE_BUDGET_REASON, jid)
                 job["claude_budget_hit"] = True
-        if not cands and a.worker and not job.get("forced_fallback"):
-            # the AI the lead asked for is off or resting: keep the work moving on the next fitting AI
-            job["forced_fallback"] = True
-            event("fallback", f"{LABELS[a.worker]} is not available; the next fitting AI takes it", jid)
-            a.worker = ""
-            cands = pick(a.tier, a.kind or "", "", tried, a.effort or "")
-        if job["auto"] and options["escalate"] and not cands and a.tier == "light":
+        if job["auto"] and options["escalate"] and not cands and not a.worker and a.tier == "light":
             a.tier = job["tier"] = "medium"
             event("fallback", "no light worker available, trying medium", jid)
-            cands = pick(a.tier, a.kind or "", "", tried, a.effort or "")
+            cands = pick(a.tier, a.kind or "", "", tried, a.effort or "", legacy_order=False)
         if (job["auto"] and options["routing"] and options["learning"] and not a.worker and not a.effort
                 and not tried and a.tier != "heavy"):
             cands = opt.rank(cands, all_jobs(), job)
@@ -1882,8 +2034,10 @@ def run_job(a) -> int:
             status = "failed"
             if job.get("claude_budget_hit"):
                 job["summary"] = f"{CLAUDE_BUDGET_REASON}; no Gemini or Codex was free"
-            job["summary"] = job["summary"] or "no worker available (all missing, signed out, or cooling down)"
-            event("end", "no AI was free to take it (all off, signed out or resting)", jid)
+            reason = (f"requested worker unavailable: {a.worker}" if a.worker else
+                      "no worker available (all missing, signed out, or cooling down)")
+            job["summary"] = job["summary"] or reason
+            event("end", reason, jid)
             break
         c = dict(cands[0], **{k: st[cands[0]["worker"]][k] for k in ("subagents", "max_subagents")})
         if job["auto"]:
@@ -1951,13 +2105,13 @@ def run_job(a) -> int:
                 job["check"] = {"cmd": check, "rc": None, "tail": str(exc)[-1500:], "passed": False}
             chk = job["check"]
             event("note", f"check {'passed' if chk['passed'] else 'failed'}: {check} (rc {chk['rc']})", jid)
-            if not chk["passed"] and cfg.get("fix_on_fail", True) and job.setdefault("handoffs", 0) < 2:
+            if not chk["passed"] and not a.group and cfg.get("fix_on_fail", True) and job.setdefault("handoffs", 0) < 2:
                 job["handoffs"] += 1
                 hop["outcome"] = "check failed"
                 if job["auto"] and options["escalate"] and a.tier != "heavy":
                     a.tier = job["tier"] = TIER_UP[a.tier]
                     # A stronger model from the same provider can fix the check if no other provider is available.
-                    if not pick(a.tier, a.kind or "", "", tried, a.effort or ""):
+                    if not pick(a.tier, a.kind or "", "", tried, a.effort or "", legacy_order=False):
                         tried.discard(c["worker"])
                     event("fallback", f"failed check, escalating to {a.tier}", jid)
                 fixing, a.worker = True, ""  # the next AI (or tier) fixes it, in the same folder
@@ -2000,7 +2154,7 @@ def run_job(a) -> int:
                       "seconds": job["seconds"], "tokens": t, "out": str(JOBS / jid / "out.txt"),
                       "check": (job.get("check") or {}).get("passed"),
                       "patch": (job.get("isolation") or {}).get("state")}))
-    return 0 if status == "done" else 1
+    return 0 if job_succeeded(job) else 1
 
 
 def set_verdict(job: dict, ok: bool, note: str) -> None:
@@ -2031,15 +2185,16 @@ def cmd_verify(a) -> int:
 
 
 def spawn_run(name: str, tier: str, brief_file: Path, workdir: str, project: str, worker: str = "",
-              kind: str = "", minutes: int = 0, group: str = "", retry_of: str = "", session: str = "") -> str:
+              kind: str = "", minutes: int = 0, group: str = "", retry_of: str = "", session: str = "",
+              effort="", profile="", scope="") -> str:
     """Start `tribaton run` as a detached process; return its job id at once."""
     jid = new_id()
     argv = [sys.executable, str(Path(__file__).resolve()), "run", name, "--tier", tier, "--brief", str(brief_file),
             "--workdir", workdir, "--project", project, "--id", jid]
     for flag, val in (("--worker", worker), ("--kind", kind), ("--group", group), ("--retry-of", retry_of),
-                      ("--session", session)):
+                      ("--session", session), ("--effort", effort), ("--profile", profile), ("--scope", scope)):
         if val:
-            argv += [flag, val]
+            argv.append(f"{flag}={val}")
     if minutes:
         argv += ["--minutes", str(minutes)]
     kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
@@ -2055,10 +2210,12 @@ def stop_job(job: dict) -> None:
 def retry_job(job: dict, worker: str = "", up: bool = False) -> str:
     brief = JOBS / job["id"] / "brief.md"
     tier = job.get("tier") or "medium"
-    tier = TIER_UP[tier] if up else tier
+    sid = job.get("session") or current_session()["id"]
+    require_chat(settings(), sid)
+    tier = TIER_UP[tier] if up else ("auto" if job.get("auto") else tier)
     jid = spawn_run(job["name"] + "-retry", tier, brief, job.get("workdir") or os.getcwd(),
-                    job.get("project") or "", worker, job.get("kind", ""), job.get("minutes", 0), job.get("group", ""),
-                    job["id"], job.get("session", ""))
+                    job.get("project") or "", worker, job.get("kind", ""), job.get("requested_minutes", 0 if up else job.get("minutes", 0)), job.get("group", ""),
+                    job["id"], sid, job.get("requested_effort"), job.get("requested_profile"), job.get("requested_scope"))
     event("note", f"retry of {job['id']}" + (f" on {LABELS.get(worker, worker)}" if worker else ""), jid)
     return jid
 
@@ -2068,9 +2225,17 @@ def cmd_race(a) -> int:
     if not a.readonly:
         raise SystemExit("racers share the working directory: use a read-only brief (Edit: none) and pass --readonly")
     wd = Path(a.workdir or os.getcwd()).resolve()
+    sid = session_key(a.session or current_session()["id"])
+    require_chat(settings(), sid)
+    racers = list(dict.fromkeys(w.strip() for w in a.workers.split(",") if w.strip()))
+    if not racers or any(w not in WORKER_IDS for w in racers):
+        raise ValueError("invalid race worker list")
+    brief = Path(a.brief).read_text(encoding="utf-8")
+    if edit_paths(brief) or not re.search(r"^\s*Edit\s*:\s*none\b", brief, re.M | re.I):
+        raise ValueError("race needs an explicit Edit: none")
     group = f"race-{a.name}-{uuid.uuid4().hex[:3]}"
-    ids = [spawn_run(f"{a.name}@{w}", a.tier, Path(a.brief).resolve(), str(wd), a.project or wd.name, w,
-                     a.kind or "", a.minutes or 0, group) for w in a.workers.split(",") if w]
+    ids = [spawn_run(f"{a.name}@{w}", a.tier, Path(a.brief).resolve(), str(wd), a.project or project_name(str(wd)) or wd.name, w,
+                     a.kind or "", a.minutes or 0, group, session=sid) for w in racers]
     event("note", f"race {group}: {', '.join(ids)}")
     print(json.dumps({"group": group, "ids": ids}))
     return 0
@@ -2308,12 +2473,12 @@ def reap(job: dict) -> dict:
     return job
 
 
-def all_jobs(limit: int = 200) -> list[dict]:
+def all_jobs(limit: int = 200, read_only=False) -> list[dict]:
     if not JOBS.exists():
         return []
     files = sorted(JOBS.glob("*/job.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
     jobs = [load_json(p, None) for p in files]
-    return [reap(j) for j in jobs if isinstance(j, dict) and j.get("id")]
+    return [j if read_only else reap(j) for j in jobs if isinstance(j, dict) and j.get("id")]
 
 
 def state() -> dict:
@@ -2401,7 +2566,7 @@ def cmd_wait(a) -> int:
     left = [j for j in jobs if j.get("status") not in FINAL]
     if left:
         print(f"still running after {a.timeout} min: {', '.join(j['name'] for j in left)}")
-    return 0 if not left and all(j.get("status") in ("done", "verified") for j in jobs) else 1
+    return 0 if not left and all(job_succeeded(j) for j in jobs) else 1
 
 
 def cmd_show(a) -> int:
@@ -2528,10 +2693,13 @@ def cmd_step(a) -> int:
     in the window. Once per phase, not per action: each call is one short line of the lead's tokens."""
     text = " ".join(a.text)[:140]
     sess = current_session()
-    with file_lock(SESSIONS):
+    with file_lock(SESSIONS) as held:
+        if not held:
+            raise ValueError("session registry busy")
         data = load_json(SESSIONS, {})
         row = data.setdefault(sess["id"], {"title": Path.cwd().name, "lead": sess["lead"], "app": sess["app"],
                                            "cwd": str(Path.cwd()), "named": now()})
+        row["scope"] = sess["scope"]
         row["step"], row["step_t"] = text, now()
         row["steps"] = (row.get("steps") or [])[-7:] + [{"t": row["step_t"], "text": text}]
         save_json(SESSIONS, data)
@@ -2543,12 +2711,14 @@ def cmd_step(a) -> int:
 LOOKUP_AGENTS = {"Explore", "Plan", "claude-code-guide", "statusline-setup", "web-fetch"}  # read-only, cheap
 
 
-def should_redirect(d: dict) -> bool:
-    """Redirect a lead's Claude subagent to Tribaton when: auto_delegate is on (routing.json, default on), the window
+def should_redirect(d: dict, st=None) -> bool:
+    """Redirect a lead's Claude subagent to Tribaton when: auto_delegate is on (settings.json, default off), the window
     server runs (`tribaton on`), it is not a read-only lookup agent, and the lead did not mark it 'context:'."""
     try:
         inp = d.get("tool_input") or {}
-        if not settings()["auto_delegate"] or os.environ.get("TRIBATON_WORKER"):
+        st = st if st is not None else settings()
+        sid = os.environ.get("TRIBATON_SESSION") or d.get("session_id") or current_session()["id"]
+        if not st["auto_delegate"] or os.environ.get("TRIBATON_WORKER") or not chat_state(st, sid)["enabled"]:
             return False
         if str(inp.get("subagent_type") or "") in LOOKUP_AGENTS:
             return False
@@ -2650,12 +2820,15 @@ def cmd_hook(a) -> int:
     Reads the hook's JSON on stdin; always exits 0 and prints nothing, so it can never disturb the chat.
     Only actions that change things are recorded (edits, commands, helpers); reads and searches are skipped, and a
     repeat of the same action within a minute only refreshes its time."""
+    if os.environ.get("TRIBATON_WORKER"):
+        return 0  # A worker already owns its claimed paths. Never redirect it to another worker.
     if not ON_FLAG.exists():  # Tribaton is off: touch nothing, cost nothing
         return 0
     try:
         # read bytes as UTF-8: the console code page would turn Turkish letters into "Ä±"
         d = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") or "{}")
-        sid = str(d.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")[:80]
+        sid = os.environ.get("TRIBATON_SESSION") or d.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID")
+        sid = session_key(sid) if sid else ""
         name = d.get("hook_event_name", "")
         if d.get("tool_name") in EDIT_TOOLS:
             path = edit_target(d)
@@ -2667,12 +2840,17 @@ def cmd_hook(a) -> int:
                 return 0
             if name == "PostToolUse" and path and sid:
                 note_edit(path, sid)
-        if name == "PreToolUse" and d.get("tool_name") in ("Agent", "Task") and should_redirect(d):
+        # Edit guards stay in effect even when this chat has paused delegation.
+        controls = settings()
+        if sid and not chat_state(controls, sid)["enabled"]:
+            return 0
+        if name == "PreToolUse" and d.get("tool_name") in ("Agent", "Task") and should_redirect(d, controls):
             # Auto-delegation: while Tribaton is on, a self-contained helper job goes to Gemini/Codex instead of
             # a Claude subagent. Exit code 2 blocks the tool call and hands this text back to the lead.
+            session_arg = f" --session {sid}" if sid and re.fullmatch(r"[\w-]+", sid) else ""
             sys.stderr.write(
                 "Tribaton is on: send this self-contained job to the worker AIs instead of a Claude subagent. "
-                "Write a brief file and run `tribaton run <name> --tier auto --brief <file>` in the "
+                f"Write a brief file and run `tribaton run <name> --tier auto{session_arg} --brief <file>` in the "
                 "background (several at once is fine), then check each with `tribaton show <id>`. Only if the job "
                 "truly needs this conversation's context, start the subagent again with a description that begins "
                 "with 'context:'.\n")
@@ -2840,6 +3018,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
+        if self.path == "/api/chat":
+            try:
+                return self.reply(change_chat(self.body()))
+            except (ValueError, TypeError) as exc:
+                return self.reply({"error": str(exc)}, 409)
         if self.path == "/api/settings":
             try:
                 return self.reply(change_settings(self.body()))
@@ -2869,7 +3052,10 @@ class Handler(BaseHTTPRequestHandler):
             worker = body.get("worker") or ""
             if worker and worker not in WORKER_IDS:
                 return self.reply({"error": "unknown worker"}, 400)
-            return self.reply({"ok": True, "id": retry_job(job, worker, bool(body.get("up")))})
+            try:
+                return self.reply({"ok": True, "id": retry_job(job, worker, bool(body.get("up")))})
+            except ValueError as exc:
+                return self.reply({"error": str(exc)}, 409)
         ok = bool(body.get("ok"))
         note = str(body.get("note") or ("accepted in the window" if ok else "rejected in the window"))[:500]
         if act in ("apply", "revert") or job.get("isolation"):
@@ -3107,6 +3293,8 @@ def cmd_ui(a) -> int:
                 break
             time.sleep(0.2)
     url = f"http://127.0.0.1:{a.port}/"
+    if getattr(a, "settings", False):
+        url += "?" + urlencode(dict(tab="settings", session=a.session or ""))
     if getattr(a, "no_window", False):
         print(url)
         return 0
@@ -3126,6 +3314,14 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="tribaton", description=__doc__.split("\n\n")[0])
     ap.add_argument("--version", action="version", version=VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    chat = sub.add_parser("chat", help="control one chat without changing global settings")
+    chat.add_argument("mode", nargs="?", choices=("on", "off", "inherit", "cancel", "activate") + opt.PROFILES)
+    chat.add_argument("--session", help="exact chat id (default: caller)")
+    chat.add_argument("--list", action="store_true", help="return editor session summaries")
+    chat.add_argument("--request", action="store_true", help="read a versioned editor request as JSON on stdin")
+    chat.add_argument("--force", action="store_true", help="apply immediately for future admissions")
+    chat.add_argument("--confirm", action="store_true", help="required to force, activate or cancel")
+    chat.set_defaults(fn=cmd_chat)
     modules = sub.add_parser("modules", help="inspect or change optimizer settings; defer by default")
     modules.add_argument("--enable", action="append", choices=opt.FLAGS)
     modules.add_argument("--disable", action="append", choices=opt.FLAGS)
@@ -3147,6 +3343,7 @@ def main(argv=None) -> int:
     plan.add_argument("--profile", choices=opt.PROFILES)
     plan.add_argument("--workdir")
     plan.add_argument("--after")
+    plan.add_argument("--session")
     plan.add_argument("--kind")
     plan.add_argument("--worker", choices=WORKER_IDS)
     plan.add_argument("--effort", choices=EFFORTS)
@@ -3176,6 +3373,7 @@ def main(argv=None) -> int:
     rc.add_argument("--tier", required=True, choices=["light", "medium", "heavy"])
     rc.add_argument("--workers", default="gemini,claude", help="comma-separated, e.g. gemini,codex")
     rc.add_argument("--brief", required=True)
+    rc.add_argument("--session")
     rc.add_argument("--readonly", action="store_true", help="confirm the brief changes no files")
     rc.add_argument("--kind")
     rc.add_argument("--minutes", type=int)
@@ -3266,6 +3464,9 @@ def main(argv=None) -> int:
     for name, fn in (("serve", cmd_serve), ("ui", cmd_ui), ("on", cmd_on), ("off", cmd_off)):
         u = sub.add_parser(name, help=helps[name])
         u.add_argument("--port", type=int, default=PORT)
+        if name == "ui":
+            u.add_argument("--settings", action="store_true", help="open Settings")
+            u.add_argument("--session", help="focus this chat when opening Settings")
         if name in ("ui", "on", "off"):
             u.add_argument("--size", default="460x760")
             u.add_argument("--browser", action="store_true", help="normal browser tab instead of an app window")

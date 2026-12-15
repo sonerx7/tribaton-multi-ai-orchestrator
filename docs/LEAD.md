@@ -5,6 +5,11 @@ This file is the one source of the rules; the Claude, Codex and Gemini adapters 
 
 ## 1. Send or keep?
 
+A paused chat must stay local. If `tribaton chat` reports `enabled: false` or a job reports that delegation
+is paused, continue in the lead. Do not change the chat ID, change the user's settings or retry through a
+different worker to bypass a pause. Check the chat once when unsure instead of before every command.
+
+
 A worker job costs about 15-30k worker tokens before it does anything, plus your tokens for the brief and the check.
 Send a job only when all three hold:
 
@@ -29,18 +34,18 @@ When a worker fails a check, inspect its hops before spending another attempt. T
 | --- | --- | --- |
 | `light` | lookups, lists, format changes, simple checks | Gemini Flash -> Gemini CLI -> Claude Haiku |
 | `medium` | routine code, docs, audits, research | Gemini Hydrogen -> Codex (medium) -> Claude Sonnet |
-| `heavy` | multi-step work that needs planning, critique | Codex (high) -> Gemini Neon/Hydrogen -> Claude Opus |
+| `heavy` | multi-step work that needs planning, critique | Codex (high) -> Gemini Neon/Hydrogen -> Claude Sonnet |
 
 Each tier also sets the thinking level and the subagents' model: light = low effort, subagents on Haiku; medium =
-medium effort, subagents on Haiku; heavy = high effort, subagents on Sonnet (Claude enforces both; Codex gets the
+medium effort, subagents on Haiku; heavy = high effort, subagents on Haiku (Claude enforces both; Codex gets the
 effort; Gemini's level is part of its model name). `--effort low|medium|high|xhigh|max` overrides it for one job:
 raise it for a short but hard job instead of jumping a whole tier. Each tier has its own default time limit
 (10 / 20 / 30 min).
 
 `--kind` moves a worker to the front: `code`/`test` -> Codex, `research`/`docs`/`bulk` -> Gemini,
 `review`/`design` -> Claude. `--worker` forces one. `tribaton pick --tier T --kind K` shows the choice without running.
-Claude workers share quota with a Claude lead. `claude_daily_tokens` caps worker selection at 2,000,000 recorded
-Claude worker tokens per day by default (0 = no cap). At the cap jobs wait for Gemini or Codex, then fail with
+Claude workers share quota with a Claude lead. `claude_daily_tokens` can cap worker selection, for example at 2,000,000 recorded
+Claude worker tokens per day in that example. The default is 0 (no cap). At the cap jobs wait for Gemini or Codex, then fail with
 "Claude worker budget for today used up". `tribaton status` shows usage and
 the limit. `tribaton doctor` reports missing CLI flags. The routing table lives in `config/routing.json`. Set
 personal overrides in `~/.tribaton/routing.json`.
@@ -64,10 +69,10 @@ paths and writes from read-only jobs block automatic application.
 
 Once per chat, before the first job, name your session so the user can tell your chat apart from their other
 editor windows and chats in the watch tower: `tribaton session "<short topic of this chat>"`.
-The session id is detected (Claude Code's session id, else the editor window and folder); set `TRIBATON_SESSION`
+The session id comes from the lead CLI when available. The fallback shares a window and folder. Set `TRIBATON_SESSION`
 to override it.
 
-Auto-delegation: while Tribaton is on (and Gemini or Codex is free), starting a Claude subagent for a self-contained
+Auto-delegation is off by default. When enabled while Tribaton is on (and Gemini or Codex is free), starting a Claude subagent for a self-contained
 job is blocked with a note to use `tribaton run` instead. Read-only lookup agents (Explore, Plan) pass; a helper that
 truly needs this conversation's context passes when its description starts with `context:`. The user turns this off
 in Settings ("Auto-delegate").
@@ -87,7 +92,7 @@ tribaton run <name> --tier <auto|light|medium|heavy> [--kind K] --brief <file> [
 - Start it in the background (your tool's background option), one call per job; several may run at once.
 - It blocks until the worker ends and prints one JSON line: `id`, `status`, `worker`, `model`, `seconds`, `tokens`, `out`,
   `check` (true/false/null) and `patch` (the isolated job's state: applied, waiting, conflict, nothing to apply).
-- No quota or not signed in: tribaton cools that worker down 30 min and the next candidate takes the job by itself.
+- Without a worker pin, quota or sign-in failures allow a fallback. A pinned worker or race slot cannot switch providers on startup. A failed check can still trigger a separate fix attempt outside a race.
   `status: failed` with "no worker available" means all three are out: do the job yourself and say so.
 - Jobs started detached (`tribaton retry`, `tribaton race`, or a run you backgrounded yourself) do not notify you
   when they end: start `tribaton wait <id> [<id> ...]` (or `--group <race group>`) in the background right after;
@@ -101,7 +106,7 @@ tribaton run <name> --tier <auto|light|medium|heavy> [--kind K] --brief <file> [
 
 ## 5. Check, then accept
 
-Git jobs run in a detached worktree by default. The worker starts from a snapshot of tracked changes and copies
+Git integration defaults to off. With `use_git: true` and isolation enabled, Git jobs run in a detached worktree. The worker starts from a snapshot of tracked changes and copies
 of untracked, non-ignored files. Outside Git, workers run in the original directory. Set `isolate` to `false` to
 use the original directory for all jobs.
 

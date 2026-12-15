@@ -601,9 +601,9 @@ function workerState(w, running) {
 function retryMenu(j) {
   const d = h("details", "menu"), s = h("summary", "btn", T("tryAgain")), list = h("div", "mlist");
   const go = body => { d.open = false; act("/api/job/" + j.id + "/retry", body); };
-  list.appendChild(btn("mi", T("sameAI"), () => go({ worker: "" })));
+  if (j.worker) list.appendChild(btn("mi", T("sameAI"), () => go({ worker: j.worker })));
   workersAll().filter(w => w.id !== j.worker).forEach(w => { const b = btn("mi", T("onAI", w.label || w.id), () => go({ worker: w.id })); b.prepend(avatar(w.id)); list.appendChild(b); });
-  list.appendChild(btn("mi", T("heavier"), () => go({ worker: j.worker, up: true })));
+  if (j.tier !== "heavy") list.appendChild(btn("mi", T("heavier"), () => go({ worker: "", up: true })));
   d.append(s, list);
   return d;
 }
@@ -623,7 +623,7 @@ function actions(j) {
     box.append(h("span", "hint", T("leadChecks")), btn("btn subtle", T("accept"), () => act("/api/job/" + j.id + "/verify", { ok: true, note: "" })),
       btn("btn subtle", T("reject"), () => { S.reject[j.id] = true; S.sig = {}; render(); }));
   }
-  box.appendChild(retryMenu(j));
+  if (!S.settings || !j.session || chatMode(S.settings, j.session).enabled) box.appendChild(retryMenu(j));
   return box;
 }
 function ring(j, size) { // progress ring for time used
@@ -1655,7 +1655,7 @@ function renderDrawer() {
   if (S.step && S.tab === "timeline" && !S.selected && stepPanel(box)) return;
   const j = jobById(S.selected);
   if (!j || S.tab === "settings") { box.className = ""; box.textContent = ""; box.dataset.sig = ""; return; }
-  const D = S.dlog[j.id] || {}, sig = JSON.stringify([LANG, j, S.reject[j.id], D.at, retrySig(j), j.status === "running" && S.feeds[j.id] ? S.feeds[j.id].childNodes.length : 0]);
+  const D = S.dlog[j.id] || {}, sig = JSON.stringify([LANG, j, S.settings?.chats?.[j.session], S.reject[j.id], D.at, retrySig(j), j.status === "running" && S.feeds[j.id] ? S.feeds[j.id].childNodes.length : 0]);
   if (box.dataset.sig === sig && box.className === "open") return;
   const sc = box.scrollTop;
   box.dataset.sig = sig; box.className = "open"; box.textContent = "";
@@ -1687,7 +1687,7 @@ function renderDrawer() {
 }
 
 // ---------- settings view ----------
-const saveTimers = {};
+const saveTimers = {}, workerDrafts = {};
 async function saveSettings(body, key, revision = S.settings.revision) {
   if (S.settings.optimizer) return updateSettings(body, key, null, revision);
   S.saveMsg[key] = { t: "…" };
@@ -1702,10 +1702,14 @@ async function saveSettings(body, key, revision = S.settings.revision) {
 }
 function renderSettings() {
   const root = $("v-settings"), st = S.settings;
-  const sig = JSON.stringify([LANG, st, S.state.metrics, S.saveMsg, workersAll().map(w => [w.id, w.missing_flags])]); if (S.sig.settings === sig) return; S.sig.settings = sig;
+  const chatSig = (S.state.sessions || []).map(r => [r.id, r.title, r.project, r.lead]);
+  const sig = JSON.stringify([LANG, st, S.session, chatSig, workerDrafts, S.state.metrics, S.saveMsg, workersAll().map(w => [w.id, w.missing_flags])]); if (S.sig.settings === sig) return; S.sig.settings = sig;
   root.textContent = "";
   if (!st) { root.appendChild(h("div", "empty", null, [h("b", "", T("noSettings"))])); return; }
-  if (st.optimizer) renderOptimizer(root, st);
+  if (st.optimizer) {
+    renderChatSettings(root, st);
+    renderOptimizer(root, st);
+  }
   const previousSections = root.childElementCount;
   { // auto-delegate: the lead's self-contained helper jobs go to the worker AIs
     const on = !!st.auto_delegate, sw = btn("switch" + (on ? " on" : ""), null, () => { saveSettings({ auto_delegate: !on }, "auto"); }, T("autoDel"));
@@ -1726,12 +1730,22 @@ function renderSettings() {
   const rows = h("div", "card wrows");
   workersAll().forEach(wk => {
     const mf = (wk.missing_flags || []).filter(Boolean), flagWarn = mf.length ? h("div", "flagwarn", T("missingFlagsWarn", mf.join(", "))) : null;
-    const cfg = (st.workers || {})[wk.id]; if (!cfg) { if (flagWarn) rows.appendChild(h("div", "wrow", null, [h("div", "wn", null, [avatar(wk.id, true), h("b", "", wk.label || wk.id)]), flagWarn])); return; }
-    const push = () => { clearTimeout(saveTimers[wk.id]); saveTimers[wk.id] = setTimeout(() => saveSettings({ worker: wk.id, subagents: cfg.subagents, max_subagents: cfg.max_subagents, max_parallel: cfg.max_parallel }, wk.id, st.revision), 400); };
+    const saved = (st.workers || {})[wk.id]; if (!saved) { if (flagWarn) rows.appendChild(h("div", "wrow", null, [h("div", "wn", null, [avatar(wk.id, true), h("b", "", wk.label || wk.id)]), flagWarn])); return; }
+    const draft = workerDrafts[wk.id];
+    const cfg = { ...(draft && draft.revision === st.revision ? draft.cfg : saved) };
+    const push = () => {
+      clearTimeout(saveTimers[wk.id]);
+      workerDrafts[wk.id] = {revision:st.revision, cfg};
+      render();
+      saveTimers[wk.id] = setTimeout(() => {
+        delete workerDrafts[wk.id];
+        saveSettings({ worker: wk.id, subagents: cfg.subagents, max_subagents: cfg.max_subagents, max_parallel: cfg.max_parallel }, wk.id, st.revision);
+      }, 400);
+    };
     const seg = h("div", "seg");
-    ["off", "auto", "on"].forEach(m => seg.appendChild(btn(cfg.subagents === m ? "on" : "", T("sub_" + m), () => { cfg.subagents = m; if (m === "off") cfg.max_subagents = 0; else if (!cfg.max_subagents) cfg.max_subagents = 3; render(); push(); })));
+    ["off", "auto", "on"].forEach(m => seg.appendChild(btn(cfg.subagents === m ? "on" : "", T("sub_" + m), () => { cfg.subagents = m; if (m === "off") cfg.max_subagents = 0; else if (!cfg.max_subagents) cfg.max_subagents = 3; push(); })));
     const stepper = (val, min, max, set, disabled) => {
-      const m = btn("", "−", () => { set(val - 1); render(); push(); }), p = btn("", "+", () => { set(val + 1); render(); push(); });
+      const m = btn("", "−", () => { set(val - 1); push(); }), p = btn("", "+", () => { set(val + 1); push(); });
       m.disabled = disabled || val <= min; p.disabled = disabled || val >= max;
       return h("div", "step" + (disabled ? " dis" : ""), null, [m, h("span", "", String(val)), p]);
     };

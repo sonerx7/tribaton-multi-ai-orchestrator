@@ -94,6 +94,7 @@ class Isolation(Base):
         brief = "Goal: x\nEdit: new.txt\nDone when: `python -c \"open('new.txt')\"` passes"
         p = self.run_job("t-iso", brief, writes(**{"new.txt": "hello\n"}))
         job = self.job("t-iso")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(job["status"], "verified", p.stdout + p.stderr)  # its check passed
         self.assertTrue(job["check"]["passed"], job["check"])
         iso = job["isolation"]
@@ -175,7 +176,8 @@ class Isolation(Base):
     def test_failed_check_without_fix_is_not_applied(self):
         self.config(fix_on_fail=False)
         brief = "Goal: x\nEdit: result.txt\nDone when: `python check.py` prints ok"
-        self.run_job("t-nofix", brief, writes(**{"result.txt": "wrong\n"}))
+        p = self.run_job("t-nofix", brief, writes(**{"result.txt": "wrong\n"}))
+        self.assertEqual(p.returncode, 1, p.stdout)
         job = self.job("t-nofix")
         self.assertEqual((job["check"]["passed"], job["isolation"]["state"]), (False, "waiting"))
         self.assertIn("try again", job["check"]["tail"])

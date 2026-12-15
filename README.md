@@ -4,6 +4,12 @@
 
 <p align="center"><b>English</b> · <a href="README.tr.md">Türkçe kullanım kılavuzu</a></p>
 
+**4.1 · Chat controls.** [VS Code status bar](vscode/README.md) and dashboard Settings now share per-chat pause,
+resume, profile and pending changes. `tribaton chat off` pauses new delegations for this chat.
+Use `tribaton chat on` to resume, `tribaton chat quality` for a profile, or `tribaton chat inherit` to reset.
+Bind the status bar to a specific recorded chat. It does not follow another extension’s active tab.
+Explicit job profiles take precedence over chat, directory and global preferences, in that order.
+
 **4.0 · Adaptive routing.** Preview a brief offline with `tribaton plan --brief task.md --kind code`.
 Use `tribaton run feature --tier auto --brief task.md --kind code` to opt in. Settings includes module
 switches, project profiles, usage, rollback and deferred changes. Existing manual tiers remain available.

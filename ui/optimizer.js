@@ -5,6 +5,7 @@ function language(tr, en) { return LANG === "tr" ? tr : en; }
 function optimizerLabels() {
   const l = language;
   return {
+    chat: [l("Seçili sohbet", "Selected chat")],
     enabled: [l("Akıllı yönetim", "Adaptive engine"), l("Otomatik görevlerin modüllerini birlikte açar veya kapatır. Elle seçilen seviyeler korunur.", "Master switch for auto jobs. Manual tiers stay unchanged.")],
     routing: [l("İş yüküne göre model", "Workload routing"), l("Dosya kapsamı, risk, bağımlılıklar ve doğrulama yöntemini değerlendirir.", "Scores scope, risk, dependencies and verification.")],
     compact: [l("Kısa görev devri", "Compact handoff"), l("Tekrarlanan günlükleri ayıklar. İlk görev metni ve kontroller korunur.", "Deduplicates logs without removing the brief or checks.")],
@@ -26,7 +27,7 @@ function changeNames(keys) {
 
 function riskSheet(ids, changes, defer, force) {
   const l = language;
-  const notice = l("Mevcut işler kendi ayarlarıyla sürer. Yeni görevler farklı kaynak sınırları ve modeller kullanabilir.",
+  const notice = changes.includes("chat") ? l("Yalnızca seçili sohbetin yeni görevleri etkilenir.", "Only new jobs for the selected chat change.") : l("Mevcut işler kendi ayarlarıyla sürer. Yeni görevler farklı kaynak sınırları ve modeller kullanabilir.",
                    "Current jobs keep their settings. New jobs may use different models and resource limits.");
   const names = ids.slice(0, 4).map(id => {
     const j = (S.state.jobs || []).find(x => x.id === id);
@@ -70,10 +71,88 @@ async function updateSettings(body, key, action, revision) {
   render();
 }
 
+function chatMode(st, sid) {
+  return st.chats && Object.prototype.hasOwnProperty.call(st.chats, sid)
+    ? st.chats[sid] : {enabled:true, profile:"inherit", revision:0};
+}
+
+async function updateChat(row, chat, patch, action) {
+  const send = op => api("POST", "/api/chat", { ...patch, session:row.id, revision:chat.revision, action:op,
+    confirm:["activate","cancel","force"].includes(op) });
+  const l = language;
+  try {
+    if (!action) {
+      const preview = await send("preview");
+      if (!preview.risk) return;
+      if (preview.risk.ids.length) {
+        return riskSheet(preview.risk.ids, ["chat"],
+          () => updateChat(row, chat, patch, "defer"), () => updateChat(row, chat, patch, "force"));
+      }
+    }
+    const result = await send(action || "defer");
+    toast(result.pending ? l("Sohbet ayarı sıraya alındı", "Chat change queued") : T("saved"));
+  } catch {
+    toast(l("Sohbet ayarı değişmedi. Güncel durumu kontrol et.", "Chat setting unchanged. Check the latest state."));
+  } finally {
+    poll();
+  }
+}
+
+function renderChatSettings(root, st) {
+  const l = language, sessions = S.state.sessions || [];
+  const panel = h("div", "card chatControl");
+  const row = sessions.find(item => item.id === S.session);
+  const picker = h("select", "chatPicker");
+  picker.setAttribute("aria-label", l("Sohbet seç", "Choose chat"));
+  const option = (key, title) => { const el = h("option", "", title); el.value = key; return el; };
+  picker.appendChild(option("", l("Sohbet seç…", "Choose chat…")));
+  sessions.filter(r => r.id !== "unknown").forEach(r => picker.appendChild(option(r.id,
+    [r.title || r.project, r.lead, r.id.slice(-8)].filter(Boolean).join(" · "))));
+  picker.value = row ? row.id : "";
+  picker.onchange = () => { picker.blur(); setSession(picker.value); };
+  root.appendChild(h("h2", "", l("Sohbet ayarları", "Chat settings")));
+  panel.appendChild(picker);
+  root.appendChild(panel);
+  if (!row || row.id === "unknown") return;
+  const chat = chatMode(st, row.id), pending = chat.pending;
+  const toggle = btn("switch" + (chat.enabled ? " on" : ""), null,
+    () => updateChat(row, chat, {enabled:!chat.enabled}), l("Görev dağıtımı", "Delegation"));
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(chat.enabled));
+  toggle.setAttribute("aria-label", toggle.title);
+  toggle.appendChild(h("i"));
+  toggle.disabled = !!pending;
+  const label = row.scope === "window" ? l("Ortak pencere ve klasör", "Shared window and folder") : l("Yalnızca bu sohbet", "Only this chat");
+  panel.appendChild(h("div", "optRow", null, [h("div", "", null, [h("b", "", label),
+    h("p", "", chat.enabled ? l("Yeni görevler kabul edilir.", "New jobs allowed.") :
+      l("Yeni görevler duraklatıldı. Mevcut işler devam eder.", "New jobs paused. Existing jobs continue."))]), toggle]));
+  const profiles = {inherit:l("Genel veya proje", "Inherit"), economy:l("Ekonomik", "Economy"),
+    balanced:l("Dengeli", "Balanced"), quality:l("Kalite", "Quality")};
+  const select = h("select", "optLimit");
+  select.setAttribute("aria-label", l("Sohbet profili", "Chat profile"));
+  Object.entries(profiles).forEach(([key, value]) => select.appendChild(option(key, value)));
+  select.value = chat.profile;
+  select.disabled = !!pending || !chat.enabled || !st.optimizer.enabled || !st.optimizer.routing;
+  select.onchange = () => {
+    const profile = select.value;
+    select.value = chat.profile; select.blur();
+    updateChat(row, chat, {profile});
+  };
+  panel.appendChild(h("div", "optRow", null, [h("b", "", l("Otomatik görev profili", "Auto job profile")), select]));
+  if (pending) {
+    const ids = pending.remaining || pending.ids;
+    const target = pending.target.enabled ? profiles[pending.target.profile] : l("Kapalı", "Off");
+    panel.appendChild(h("div", "optWarn", null, [h("b", "", l("Bekliyor", "Pending") + " · " + target),
+      h("p", "", ids.join(", ")), btn("btn", T("cancel"), () => updateChat(row, chat, {}, "cancel")),
+      btn("btn subtle", l("Zorla uygula…", "Force apply…"), () => riskSheet(ids, ["chat"], null,
+        () => updateChat(row, chat, {}, "activate")))]));
+  }
+}
+
 function renderOptimizer(root, st) {
   const l = language, o = st.optimizer, labels = optimizerLabels(), pending = st.pending;
   const set = patch => updateSettings({ optimizer: patch }, "optimizer", null, st.revision);
-  const title = h("div", "optTitle", null, [h("h2", "", l("Görev yönetimi", "Task management")), h("b", "mut", "v" + st.version)]);
+  const title = h("div", "optTitle", null, [h("h2", "", l("Genel görev ayarları", "Global task settings")), h("b", "mut", "v" + st.version)]);
   if (st.rollback && !pending) title.appendChild(btn("btn subtle", l("Önceki ayara dön", "Restore previous"), () =>
     updateSettings({ rollback: true }, "optimizer", null, st.revision)));
   root.appendChild(title);

@@ -4,6 +4,21 @@
 
 ![Tek lead. Üç AI. Sıfır boşa giden kota.](docs/img/hero.png)
 
+## 4.1 · Sohbet bazlı yönetim
+
+[VS Code durum çubuğu eklentisi](vscode/README.md) veya Tribaton panelindeki **Ayarlar** üzerinden sohbeti seç.
+Kapattığında yeni yardımcı görevler engellenir. Aktif işlerin bitmesini bekleyebilir veya yeni görevler için hemen uygulayabilirsin.
+Durum çubuğu seçtiğin kimliği hatırlar. Üçüncü taraf eklentilerinde sekme değiştirince sohbeti kendin seç.
+
+- `tribaton chat` geçerli sohbetin durumunu gösterir.
+- `tribaton chat off` ve `tribaton chat on` yalnızca bu sohbeti etkiler.
+- `tribaton chat economy`, `balanced`, `quality` veya `inherit` ile otomatik görev profilini seç.
+- `tribaton chat activate --confirm` bekleyen kararı yeni işler için hemen uygular. `tribaton chat cancel --confirm` iptal eder.
+- `tribaton ui --settings --session ID` seçili sohbetin ayarlarını açar.
+
+Öncelik sırası görevde belirtilen profil, sohbet, proje, genel profildir. Elle verilen görev seviyesi korunur.
+Sohbet anahtarı, `tribaton on/off` ile yönetilen genel Claude bağlantısı ve panel sunucusundan bağımsızdır.
+
 ## 4.0 · İş yüküne göre model seçimi
 
 `tribaton plan --brief is.md --kind code` ile kararın gerekçesini model çağırmadan gör.

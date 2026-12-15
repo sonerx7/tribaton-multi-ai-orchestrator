@@ -1,0 +1,82 @@
+{
+  "name": "tribaton",
+  "displayName": "Tribaton",
+  "publisher": "sonerx7",
+  "version": "4.1.1",
+  "description": "Durum çubuğundan Tribaton sohbetlerini, profilleri ve bekleyen ayarları yönet.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sonerx7/tribaton-multi-ai-orchestrator.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "tribaton.menu",
+        "title": "Sohbet kontrolleri",
+        "category": "Tribaton"
+      },
+      {
+        "command": "tribaton.select",
+        "title": "Sohbet seç",
+        "category": "Tribaton"
+      },
+      {
+        "command": "tribaton.toggle",
+        "title": "Seçili sohbette aç veya kapat",
+        "category": "Tribaton"
+      },
+      {
+        "command": "tribaton.settings",
+        "title": "Tribaton ayarlarına git",
+        "category": "Tribaton"
+      },
+      {
+        "command": "tribaton.refresh",
+        "title": "Durumu yenile",
+        "category": "Tribaton"
+      }
+    ],
+    "configuration": {
+      "title": "Tribaton",
+      "properties": {
+        "tribaton.scriptPath": {
+          "scope": "machine",
+          "type": "string",
+          "default": "",
+          "description": "Yerel tribaton.py dosyasının tam yolu. Boşsa standart kurulum bulunur."
+        },
+        "tribaton.pythonPath": {
+          "scope": "machine",
+          "type": "string",
+          "default": "",
+          "description": "Python 3.9+ yürütülebilir dosyasının tam yolu."
+        }
+      }
+    }
+  },
+  "files": [
+    "extension.js",
+    "client.js",
+    "README.md",
+    "LICENSE"
+  ]
+}

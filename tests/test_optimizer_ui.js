@@ -30,4 +30,19 @@ for (const lang of ["tr", "en"]) {
   assert.ok(flatten(pending).find(x => x.tag === "fieldset").disabled);
   assert.ok(flatten(pending).some(x => x.text === "job"));
 }
+const session = {id:"chat-1", title:"Demo", lead:"codex", scope:"chat"};
+context.S.state.sessions = [session];
+context.S.session = session.id;
+for (const enabled of [true, false]) {
+  const root = h("main");
+  context.renderChatSettings(root, {...st, chats:{"chat-1":{enabled, profile:"inherit", revision:1}}});
+  const nodes = flatten(root);
+  assert.equal(nodes.find(x => x.role === "switch")["aria-checked"], String(enabled));
+  assert.equal(nodes.find(x => x.cls === "optLimit").disabled, !enabled);
+}
+const waiting = h("main");
+context.renderChatSettings(waiting, {...st, chats:{"chat-1":{enabled:true, profile:"quality", revision:2,
+  pending:{ids:["task-a"], target:{enabled:false, profile:"quality"}}}}});
+assert.ok(flatten(waiting).find(x => x.role === "switch").disabled);
+assert.ok(flatten(waiting).some(x => x.text === "task-a"));
 console.log("Settings component checks passed");

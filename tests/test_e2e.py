@@ -102,6 +102,13 @@ class E2E(unittest.TestCase):
         self.assertNotIn("pending", st)
         self.assertEqual(st["optimizer"]["profile"], "quality")
 
+    def test_pinned_worker_does_not_fall_through_to_another_provider(self):
+        env = dict(self.env, TRIBATON_BIN_CLAUDE=fake("claude_ok"), TRIBATON_BIN_AGY=fake("agy_ok"))
+        p = self.run_cli("run", "pin", "--tier", "auto", "--worker", "codex", "--text", "Goal: code",
+                         "--workdir", str(self.work), "--id", "t-pin", env=env)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.job("t-pin")["tries"], [])
+
     def test_gemini_success_records_tokens(self):
         env = dict(self.env, TRIBATON_BIN_AGY=fake("agy_ok"))
         p = self.run_cli("run", "gem", "--tier", "light", "--text", "Goal: test", "--workdir", str(self.work),
@@ -412,6 +419,19 @@ class Api(unittest.TestCase):
         self.assertEqual(json.loads(self.get("/api/settings")), before)
         with self.assertRaises(urllib.error.HTTPError):
             self.post("/api/settings", {"optimizer": {"learning": 1}})
+
+    def test_chat_api_protects_other_sessions(self):
+        body = dict(session="chat-api", revision=0, enabled=False)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/api/chat", body, header=False)
+        preview = self.post("/api/chat", dict(body, action="preview"))
+        self.assertEqual(preview["risk"]["ids"], [])
+        self.assertFalse(self.post("/api/chat", body)["enabled"])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/api/chat", body)
+        state = json.loads(self.get("/api/settings"))
+        self.assertFalse(state["chats"]["chat-api"]["enabled"])
+        self.assertNotIn("other-chat", state["chats"])
 
     def test_settings_api(self):
         st = self.post("/api/settings", {"speed": "fast"})
