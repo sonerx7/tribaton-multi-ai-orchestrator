@@ -44,12 +44,11 @@ def check(page, base, tb):
     picker.select_option("chat-b")
     expect(profile).to_have_value("quality")
     picker.select_option("chat-a")
-    toggle.click()
-    confirm.first.click()
-    expect(pending).to_be_visible()
-    tb.save_job(dict(tb.load_job("active-a"), status="verified", ended=tb.now()))
+    toggle.click()  # turning a chat on never waits for its running jobs
     expect(toggle).to_have_attribute("aria-checked", "true")
     expect(pending).to_have_count(0)
+    assert tb.load_job("active-a")["status"] == "running"
+    tb.save_job(dict(tb.load_job("active-a"), status="verified", ended=tb.now()))
     for width in (320, 360, 460, 600, 800, 960, 1280):
         page.set_viewport_size(dict(width=width, height=760))
         for selector in ("header", "#tabs"):

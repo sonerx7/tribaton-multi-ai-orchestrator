@@ -3,3 +3,5 @@ __pycache__/
 *.tmp
 ui/_shot*.png
 .env
+build/
+*.vsix

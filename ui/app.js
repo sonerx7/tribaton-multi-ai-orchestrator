@@ -1718,6 +1718,12 @@ function renderSettings() {
     root.appendChild(card);
     const am = S.saveMsg.auto; if (am) root.appendChild(h("div", "save" + (am.ok ? " ok" : " err"), am.t));
   }
+  if (st.new_chats) { // new chats: may every chat delegate, or only the chats turned on one by one
+    const on = st.new_chats !== "off", sw = btn("switch" + (on ? " on" : ""), null, () => { saveSettings({ new_chats: on ? "off" : "on" }, "newChats"); }, T("newChats"));
+    sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", on ? "true" : "false"); sw.appendChild(h("i"));
+    root.appendChild(h("div", "card autodel", null, [h("div", "", null, [h("b", "", T("newChats")), h("p", "", T("newChatsD"))]), sw]));
+    const nm = S.saveMsg.newChats; if (nm) root.appendChild(h("div", "save" + (nm.ok ? " ok" : " err"), nm.t));
+  }
   root.appendChild(h("h2", "", T("speed")));
   const cards = h("div", "speeds");
   [["fast", "speedFast", "speedFastD"], ["normal", "speedNormal", "speedNormalD"], ["auto", "speedAuto", "speedAutoD"]].forEach(([k, a, b]) => {

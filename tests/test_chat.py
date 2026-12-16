@@ -37,6 +37,14 @@ class ChatControls(TestCase):
         self.assertFalse(self.t.chat_state(st, "a")["enabled"])
         self.assertEqual(self.t.chat_state(st, "b")["pending"]["ids"], ["two"])
 
+    def test_turning_on_never_waits_for_jobs(self):
+        self.change(enabled=False)
+        self.active()
+        preview = self.change(revision=1, action="preview", enabled=True)
+        self.assertEqual(preview["risk"]["ids"], [])
+        self.assertTrue(self.change(revision=1, enabled=True)["enabled"])
+        self.assertIn("pending", self.change(revision=2, enabled=False))
+
     def test_force_and_cancel_are_scoped(self):
         self.active()
         self.change(enabled=False)
@@ -84,7 +92,7 @@ class ChatControls(TestCase):
     def test_disabled_chat_blocks_new_jobs_and_retry(self):
         self.change(enabled=False)
         for tier in ("light", "auto"):
-            with self.assertRaisesRegex(SystemExit, "paused"):
+            with self.assertRaisesRegex(SystemExit, "off for this chat"):
                 self.t.main(["run", "no", "--tier", tier, "--text", "Goal: test"])
         self.assertEqual(self.t.all_jobs(), [])
         self.assertFalse(list(self.t.JOBS.glob("*/brief.md")))
@@ -92,6 +100,27 @@ class ChatControls(TestCase):
             with self.assertRaises(ValueError):
                 self.t.retry_job(dict(id="foo", session="a"))
             spawn.assert_not_called()
+
+    def test_new_chats_off_makes_each_chat_opt_in(self):
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            self.t.main(["chat", "--default", "off"])
+        self.assertEqual(json.loads(out.getvalue()), {"new_chats": "off"})
+        st = self.t.settings()
+        self.assertFalse(self.t.chat_state(st, "a")["enabled"])
+        self.assertTrue(self.change(enabled=True)["enabled"])
+        st = self.t.settings()
+        self.assertTrue(self.t.chat_state(st, "a")["enabled"])
+        self.assertFalse(self.t.chat_state(st, "b")["enabled"])
+        directory = self.t.chat_directory()
+        self.assertEqual(directory["newChats"], "off")
+        self.assertEqual([(r["id"], r["chat"]["enabled"]) for r in directory["chats"]], [("a", True)])
+        os.environ["TRIBATON_SESSION"] = "b"
+        with self.assertRaisesRegex(SystemExit, "off for this chat"):
+            self.t.main(["run", "no", "--tier", "light", "--text", "Goal: test"])
+        self.t.change_settings({"new_chats": "on"})
+        self.assertTrue(self.t.chat_state(self.t.settings(), "b")["enabled"])
+        with self.assertRaises(ValueError):
+            self.t.change_settings({"new_chats": "maybe"})
 
     def test_disabled_chat_does_not_redirect_claude(self):
         self.t.ON_FLAG.touch()

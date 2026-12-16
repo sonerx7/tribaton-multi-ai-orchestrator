@@ -13,10 +13,12 @@ exports.run = async () => {
   await extension.activate();
   assert.ok(extension.isActive);
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ["menu", "select", "toggle", "settings", "refresh"]) {
+  const names = ["turnOn", "turnOff", "pendingMenu", "toggle", "menu", "select", "follow", "dashboard", "settings",
+                 "install", "refresh"];
+  for (const command of names) {
     assert.ok(commands.includes("tribaton." + command), command);
   }
   const version = await vscode.commands.executeCommand("tribaton.refresh");
   assert.equal(version, extension.packageJSON.version, "Unexpected backend version");
-  fs.writeFileSync(path.join(folder, "result.json"), JSON.stringify({version, commands:5, active:true}));
+  fs.writeFileSync(path.join(folder, "result.json"), JSON.stringify({version, commands:names.length, active:true}));
 };

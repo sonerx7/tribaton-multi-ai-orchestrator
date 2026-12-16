@@ -8,9 +8,12 @@ import tempfile
 source = Path(__file__).resolve().parent
 version = json.loads((source / "package.json").read_text(encoding="utf-8"))["version"]
 target = Path.cwd() / f"tribaton-{version}.vsix"
+FILES = ("package.json", "package.nls.json", "package.nls.tr.json", "client.js", "chats.js", "i18n.js", "extension.js",
+         "README.md", "CHANGELOG.md")
 with tempfile.TemporaryDirectory(prefix="tribaton-vsix-") as directory:
-    for name in ("package.json", "client.js", "extension.js", "README.md"):
+    for name in FILES:
         shutil.copyfile(source / name, Path(directory) / name)
+    shutil.copytree(source / "media", Path(directory) / "media")
     shutil.copyfile(source.parent / "LICENSE", Path(directory) / "LICENSE")
     npx = shutil.which("npx.cmd") or shutil.which("npx")
     if not npx:

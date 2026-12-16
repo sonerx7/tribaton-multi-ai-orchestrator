@@ -2,17 +2,37 @@
   "name": "tribaton",
   "displayName": "Tribaton",
   "publisher": "sonerx7",
-  "version": "4.1.1",
-  "description": "Durum çubuğundan Tribaton sohbetlerini, profilleri ve bekleyen ayarları yönet.",
+  "version": "4.2.0",
+  "description": "%description%",
+  "icon": "media/icon.png",
   "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/sonerx7/tribaton-multi-ai-orchestrator#vs-code",
+  "bugs": {
+    "url": "https://github.com/sonerx7/tribaton-multi-ai-orchestrator/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/sonerx7/tribaton-multi-ai-orchestrator.git"
   },
+  "galleryBanner": {
+    "color": "#14161f",
+    "theme": "dark"
+  },
+  "keywords": [
+    "claude",
+    "claude code",
+    "codex",
+    "gemini",
+    "multi-agent",
+    "orchestrator",
+    "ai",
+    "delegation"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
+    "AI",
     "Other"
   ],
   "activationEvents": [
@@ -25,50 +45,149 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false
-    }
+    },
+    "virtualWorkspaces": false
   },
   "contributes": {
     "commands": [
       {
+        "command": "tribaton.turnOn",
+        "title": "%cmd.turnOn%",
+        "category": "Tribaton",
+        "icon": {
+          "light": "media/off-light.svg",
+          "dark": "media/off-dark.svg"
+        }
+      },
+      {
+        "command": "tribaton.turnOff",
+        "title": "%cmd.turnOff%",
+        "category": "Tribaton",
+        "icon": {
+          "light": "media/on-light.svg",
+          "dark": "media/on-dark.svg"
+        }
+      },
+      {
+        "command": "tribaton.pendingMenu",
+        "title": "%cmd.pending%",
+        "category": "Tribaton",
+        "icon": "$(clock)"
+      },
+      {
+        "command": "tribaton.toggle",
+        "title": "%cmd.toggle%",
+        "category": "Tribaton"
+      },
+      {
         "command": "tribaton.menu",
-        "title": "Sohbet kontrolleri",
+        "title": "%cmd.menu%",
         "category": "Tribaton"
       },
       {
         "command": "tribaton.select",
-        "title": "Sohbet seç",
+        "title": "%cmd.select%",
         "category": "Tribaton"
       },
       {
-        "command": "tribaton.toggle",
-        "title": "Seçili sohbette aç veya kapat",
+        "command": "tribaton.follow",
+        "title": "%cmd.follow%",
+        "category": "Tribaton"
+      },
+      {
+        "command": "tribaton.dashboard",
+        "title": "%cmd.dashboard%",
         "category": "Tribaton"
       },
       {
         "command": "tribaton.settings",
-        "title": "Tribaton ayarlarına git",
+        "title": "%cmd.settings%",
+        "category": "Tribaton"
+      },
+      {
+        "command": "tribaton.install",
+        "title": "%cmd.install%",
         "category": "Tribaton"
       },
       {
         "command": "tribaton.refresh",
-        "title": "Durumu yenile",
+        "title": "%cmd.refresh%",
         "category": "Tribaton"
       }
     ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "tribaton.turnOn",
+          "group": "navigation",
+          "when": "config.tribaton.editorButton && !tribaton.chatOn && !tribaton.chatPending"
+        },
+        {
+          "command": "tribaton.turnOff",
+          "group": "navigation",
+          "when": "config.tribaton.editorButton && tribaton.chatOn"
+        },
+        {
+          "command": "tribaton.pendingMenu",
+          "group": "navigation",
+          "when": "config.tribaton.editorButton && tribaton.chatPending"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "tribaton.pendingMenu",
+          "when": "tribaton.chatPending"
+        },
+        {
+          "command": "tribaton.settings",
+          "when": "false"
+        }
+      ]
+    },
     "configuration": {
       "title": "Tribaton",
       "properties": {
+        "tribaton.editorButton": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.editorButton%"
+        },
+        "tribaton.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.statusBar%"
+        },
+        "tribaton.startOnEnable": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.startOnEnable%"
+        },
+        "tribaton.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "tr"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "%cfg.language.auto%",
+            "English",
+            "Türkçe"
+          ],
+          "description": "%cfg.language%"
+        },
         "tribaton.scriptPath": {
           "scope": "machine",
           "type": "string",
           "default": "",
-          "description": "Yerel tribaton.py dosyasının tam yolu. Boşsa standart kurulum bulunur."
+          "description": "%cfg.scriptPath%"
         },
         "tribaton.pythonPath": {
           "scope": "machine",
           "type": "string",
           "default": "",
-          "description": "Python 3.9+ yürütülebilir dosyasının tam yolu."
+          "description": "%cfg.pythonPath%"
         }
       }
     }
@@ -76,7 +195,13 @@
   "files": [
     "extension.js",
     "client.js",
+    "chats.js",
+    "i18n.js",
+    "media/**",
+    "package.nls.json",
+    "package.nls.tr.json",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ]
 }

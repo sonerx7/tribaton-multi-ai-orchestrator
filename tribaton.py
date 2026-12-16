@@ -36,7 +36,7 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import parse_qs, urlparse, urlencode
 
-VERSION = "4.1.1"
+VERSION = "4.2.0"
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -193,7 +193,8 @@ def effective_settings(raw: dict) -> dict:
     """Effective settings: the speed preset, then per-worker overrides from ~/.tribaton/settings.json."""
     speed = raw.get("speed") if raw.get("speed") in SPEEDS else "normal"
     # auto_delegate: while Tribaton is on, the lead's self-contained Claude subagents are sent to Gemini/Codex
-    out = {"speed": speed, "workers": {}, "auto_delegate": bool(raw.get("auto_delegate", False))}  # the lead decides by default
+    out = {"speed": speed, "workers": {}, "auto_delegate": bool(raw.get("auto_delegate", False)),  # the lead decides by default
+           "new_chats": new_chats(raw)}
     for wid in WORKER_IDS:
         w = dict(SPEEDS[speed])
         w.update({k: v for k, v in (raw.get("workers", {}).get(wid) or {}).items() if k in w})
@@ -205,6 +206,11 @@ def effective_settings(raw: dict) -> dict:
                version=raw.get("version", 0), pending=raw.get("pending"), rollback="previous" in raw,
                chats=raw.get("chats", {}))
     return out
+
+
+def new_chats(st) -> str:
+    """Whether a chat with no switch of its own may delegate: "on" (the default) or "off" (opt-in per chat)."""
+    return "off" if st.get("new_chats") == "off" else "on"
 
 
 def read_settings():
@@ -276,7 +282,7 @@ def blockers(ids=None, worker=None, session=None):
 
 
 def config_values(raw):
-    return {k: raw[k] for k in ("speed", "workers", "auto_delegate", "optimizer") if k in raw}
+    return {k: raw[k] for k in ("speed", "workers", "auto_delegate", "new_chats", "optimizer") if k in raw}
 
 
 def apply_config(raw, target, reason):
@@ -304,6 +310,10 @@ def proposed(raw, body):
         if type(body["auto_delegate"]) is not bool:
             raise ValueError("expected boolean")
         target["auto_delegate"] = body["auto_delegate"]
+    if "new_chats" in body:
+        if body["new_chats"] not in ("on", "off"):
+            raise ValueError("expected on or off")
+        target["new_chats"] = body["new_chats"]
     speed, worker = body.get("speed"), body.get("worker")
     if speed is not None:
         if speed not in SPEEDS:
@@ -353,12 +363,12 @@ def change_settings(body):
             raise ValueError("pending change exists")
         target = proposed(raw, body)
         updated = effective_settings(target)
-        delta = [k for k in ("speed", "workers", "auto_delegate") if current[k] != updated[k]]
+        delta = [k for k in ("speed", "workers", "auto_delegate", "new_chats") if current[k] != updated[k]]
         delta += [k for k, v in updated["optimizer"].items() if v != current["optimizer"][k]]
         if not delta:
             return current
         ids = blockers(worker=body.get("worker") if delta == ["workers"] and not body.get("rollback") else None)
-        if delta == ["daily_target"]:
+        if delta in (["daily_target"], ["new_chats"]):  # neither changes a job already admitted
             ids = []
         if action == "preview":
             return dict(current, risk={"ids": ids, "changes": delta})
@@ -399,13 +409,16 @@ def session_key(sid):
 
 
 def chat_state(st, sid):
-    return {"enabled": True, "profile": "inherit", "revision": 0, **st.get("chats", {}).get(session_key(sid), {})}
+    """A chat's own switch and profile. A chat that never set its switch follows `new_chats`."""
+    return {"enabled": new_chats(st) == "on", "profile": "inherit", "revision": 0,
+            **st.get("chats", {}).get(session_key(sid), {})}
 
 
 def require_chat(st, sid):
     chat = chat_state(st, sid)
     if not chat["enabled"]:
-        raise ValueError("Tribaton paused for this chat. Continue directly without delegating.")
+        raise ValueError("Tribaton is off for this chat. Continue directly without delegating. The user can turn it "
+                         "on with the Tribaton button in VS Code or `tribaton chat on`.")
     return chat
 
 
@@ -413,6 +426,10 @@ def chat_options(st, sid, wd, profile=None):
     chat = require_chat(st, sid)
     override = profile or (chat["profile"] if chat["profile"] != "inherit" else None)
     return opt.snapshot(st["optimizer"], os.path.normcase(str(wd)), override)
+
+
+def row_mode(row):
+    return {"enabled": row["enabled"], "profile": row["profile"]}
 
 
 def change_chat(body):
@@ -444,7 +461,8 @@ def change_chat(body):
                 raise ValueError("invalid chat mode")
             if all(row[k] == v for k, v in target.items()):
                 return row
-            ids = blockers(session=sid)
+            # Turning a chat on changes nothing for jobs already admitted, so it never waits for them.
+            ids = [] if target == dict(row_mode(row), enabled=True) else blockers(session=sid)
             if action == "preview":
                 return dict(row, risk={"ids": ids, "target": target})
             if ids and action == "defer":
@@ -460,26 +478,38 @@ def change_chat(body):
 
 
 def chat_directory():
-    """Minimal local editor feed. No prompts, transcripts, tool calls or worker probes."""
+    """Minimal local editor feed. No prompts, transcripts, tool calls or worker probes.
+    A chat that set its own switch is listed even before it ran a job or a hook, so an editor never mistakes its
+    state for the default."""
     st = settings()
     named = load_json(SESSIONS, {})
     jobs = all_jobs(read_only=True)
     paths = {j.get("session"): j.get("workdir") for j in reversed(jobs)}
-    rows = []
+    rows, seen = [], set()
     for item in sessions(jobs):
         sid = item["id"]
         if sid == "unknown":
             continue
+        seen.add(sid)
         folder = named.get(sid, {}).get("cwd") or paths.get(sid) or ""
         profile = opt.snapshot(st["optimizer"], os.path.normcase(folder))["profile"]
-        rows.append({**{k: item.get(k) for k in ("id", "title", "lead", "project", "scope", "running", "queued")},
+        rows.append({**{k: item.get(k) for k in ("id", "title", "lead", "project", "scope", "running", "queued",
+                                                  "failed", "busy", "step", "last")},
                      "folder": folder, "defaultProfile": profile, "chat": chat_state(st, sid)})
+    for sid in st["chats"]:
+        if sid not in seen:
+            rows.append({"id": sid, "title": "", "lead": "", "project": "", "scope": "chat", "running": 0,
+                         "queued": 0, "failed": 0, "busy": False, "step": "", "last": None, "folder": "",
+                         "defaultProfile": opt.snapshot(st["optimizer"], "")["profile"], "chat": chat_state(st, sid)})
     return {"version": VERSION, "hooks": ON_FLAG.exists(), "chats": rows, "home": str(HOME.resolve()),
-            "optimizer": st["optimizer"]["enabled"], "routing": st["optimizer"]["routing"]}
+            "optimizer": st["optimizer"]["enabled"], "routing": st["optimizer"]["routing"],
+            "newChats": st["new_chats"], "defaultProfile": opt.snapshot(st["optimizer"], "")["profile"]}
 
 
 def cmd_chat(a):
-    if a.request:
+    if a.default:
+        result = {"new_chats": change_settings({"new_chats": a.default})["new_chats"]}
+    elif a.request:
         result = change_chat(json.loads(sys.stdin.buffer.read().decode("utf-8")))
     elif a.list:
         result = chat_directory()
@@ -3321,6 +3351,8 @@ def main(argv=None) -> int:
     chat.add_argument("--request", action="store_true", help="read a versioned editor request as JSON on stdin")
     chat.add_argument("--force", action="store_true", help="apply immediately for future admissions")
     chat.add_argument("--confirm", action="store_true", help="required to force, activate or cancel")
+    chat.add_argument("--default", choices=("on", "off"),
+                      help="switch for chats that never set their own: on (all may delegate) or off (opt-in per chat)")
     chat.set_defaults(fn=cmd_chat)
     modules = sub.add_parser("modules", help="inspect or change optimizer settings; defer by default")
     modules.add_argument("--enable", action="append", choices=opt.FLAGS)

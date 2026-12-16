@@ -15,7 +15,7 @@ function optimizerLabels() {
     duplicates: [l("Tekrarlanan görevleri engelle", "Block duplicates"), l("Aynı oturumdaki eş zamanlı, aynı salt okunur analizleri durdurur.", "Blocks concurrent identical read-only analysis in one session.")],
     learning: [l("Geçmişten seçim", "History-based selection"), l("Yeterli kanıt varsa aynı seviyede daha az token kullanan modeli öne alır.", "Prefers lower token use within a tier when supported by verified history.")],
     profile: [l("Profil", "Profile")], projects: [l("Proje profili", "Project profile")],
-    workers: [l("Ajan sınırları", "Worker limits")], speed: [T("speed")], auto_delegate: [T("autoDel")],
+    workers: [l("Ajan sınırları", "Worker limits")], speed: [T("speed")], auto_delegate: [T("autoDel")], new_chats: [T("newChats")],
     daily_target: [l("Günlük token uyarısı", "Daily token alert")]
   };
 }

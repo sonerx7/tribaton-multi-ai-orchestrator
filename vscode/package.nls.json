@@ -1,0 +1,21 @@
+{
+  "description": "One button per chat: turn Tribaton delegation on or off for this Claude Code chat, with light job tracking.",
+  "cmd.turnOn": "Turn on for this chat",
+  "cmd.turnOff": "On: turn off for this chat",
+  "cmd.pending": "A change is waiting for running jobs",
+  "cmd.toggle": "Turn on or off for this chat",
+  "cmd.menu": "Chat controls",
+  "cmd.select": "Choose another chat",
+  "cmd.follow": "Follow the active chat",
+  "cmd.dashboard": "Open the dashboard for this chat",
+  "cmd.settings": "Open the dashboard for this chat",
+  "cmd.install": "Install Tribaton",
+  "cmd.refresh": "Refresh",
+  "cfg.editorButton": "Show the Tribaton button in the editor title bar.",
+  "cfg.statusBar": "Show the Tribaton item in the status bar.",
+  "cfg.startOnEnable": "Start Tribaton when you turn it on for a chat while it is not running.",
+  "cfg.language": "Language of the menus and messages.",
+  "cfg.language.auto": "Follow VS Code's display language",
+  "cfg.scriptPath": "Absolute path to tribaton.py. Leave empty to find the standard install.",
+  "cfg.pythonPath": "Absolute path to a Python 3.9+ executable. Leave empty to use python from PATH."
+}

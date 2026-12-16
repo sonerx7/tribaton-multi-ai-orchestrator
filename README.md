@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>Tribaton 4.1.1</strong> &nbsp;·&nbsp; Python 3.9+ &nbsp;·&nbsp; Windows, macOS and Linux &nbsp;·&nbsp;
+  <strong>Tribaton 4.2.0</strong> &nbsp;·&nbsp; Python 3.9+ &nbsp;·&nbsp; Windows, macOS and Linux &nbsp;·&nbsp;
   <a href="README.tr.md">Türkçe</a>
 </p>
 
@@ -84,17 +84,20 @@ and `tribaton chat activate --confirm` applies it to new jobs. To interrupt a ru
 
 ## VS Code
 
-The optional **Tribaton** status bar menu lets you pick a chat, pause or resume delegation, change its profile
-and open its settings. Build the extension from the repository root with Node.js and npm installed.
+The **Tribaton** extension puts a button next to the Claude Code button in the editor title bar: one click turns
+Tribaton on or off for that chat only (Claude Code or Codex). The status bar shows the chat's state and its jobs; its
+menu changes the profile, the default for new chats (`tribaton chat --default off` makes every chat opt-in) and opens
+the dashboard. See [vscode/README.md](vscode/README.md). Build the extension from the repository root with Node.js and npm installed.
 
 ```sh
 python vscode/package_extension.py
-code --install-extension tribaton-4.1.1.vsix
+code --install-extension tribaton-4.2.0.vsix
 ```
 
-1. Click **Tribaton** in the status bar. Choose **Sohbet seç** (Select chat).
-2. Match the folder and short ID to the chat you want. The selection stays pinned to the workspace when you switch tabs in another extension.
-3. Choose **Ayarlara git** (Open settings) for the full dashboard. The extension menu is in Turkish. The dashboard supports English and Turkish.
+1. Open a Claude Code or Codex chat and click the grey Tribaton button in the editor title bar. It turns colored.
+2. Hover the status bar item to see which chat it controls: the chat in the active tab, or the one you typed in last.
+   **Choose another chat** in its menu pins a different one for this window.
+3. Choose **Open the dashboard** for the full settings. Menus follow VS Code's language or `tribaton.language` (English, Turkish).
 
 If the client provides no chat ID, Tribaton groups activity by editor window and folder. For separate chats,
 set a different `TRIBATON_SESSION` in each lead process. If discovery fails, set `tribaton.scriptPath` and
