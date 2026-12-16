@@ -1,8 +1,8 @@
 {
   "name": "tribaton",
-  "displayName": "Tribaton",
+  "displayName": "Tribaton – Multi-AI Orchestrator",
   "publisher": "sonerx7",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "description": "%description%",
   "icon": "media/icon.png",
   "license": "SEE LICENSE IN LICENSE",
@@ -19,14 +19,29 @@
     "theme": "dark"
   },
   "keywords": [
+    "orchestrator",
+    "multi-ai",
+    "multi-agent",
+    "ai agents",
+    "agentic",
+    "orchestration",
+    "delegation",
     "claude",
     "claude code",
+    "anthropic",
     "codex",
+    "openai codex",
+    "openai",
     "gemini",
-    "multi-agent",
-    "orchestrator",
+    "gemini cli",
+    "antigravity",
+    "subagents",
+    "model routing",
+    "token saving",
+    "llm",
     "ai",
-    "delegation"
+    "workflow",
+    "automation"
   ],
   "engines": {
     "vscode": "^1.85.0"

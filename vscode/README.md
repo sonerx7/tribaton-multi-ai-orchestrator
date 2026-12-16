@@ -1,6 +1,6 @@
-# Tribaton for VS Code
+# Tribaton – Multi-AI Orchestrator for VS Code
 
-Turn Tribaton on or off for one Claude Code chat with a single click.
+Let one Claude Code or Codex chat delegate jobs to Claude, Codex and Gemini workers, and turn it on or off per chat with a single click.
 
 ![Tribaton dashboard](https://raw.githubusercontent.com/sonerx7/tribaton-multi-ai-orchestrator/main/docs/img/hero.png)
 

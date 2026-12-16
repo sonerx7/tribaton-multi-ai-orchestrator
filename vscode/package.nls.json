@@ -1,5 +1,5 @@
 {
-  "description": "One button per chat: turn Tribaton delegation on or off for this Claude Code chat, with light job tracking.",
+  "description": "Multi-AI orchestrator for Claude Code and Codex chats: one button per chat turns delegation to Claude, Codex and Gemini workers on or off, with light job tracking.",
   "cmd.turnOn": "Turn on for this chat",
   "cmd.turnOff": "On: turn off for this chat",
   "cmd.pending": "A change is waiting for running jobs",

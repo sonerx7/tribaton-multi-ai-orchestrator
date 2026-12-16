@@ -1,5 +1,5 @@
 {
-  "description": "Sohbet başına tek düğme: bu Claude Code sohbetinde Tribaton iş devrini aç veya kapat, işleri sade izle.",
+  "description": "Claude Code ve Codex sohbetleri için çoklu AI orkestratörü: sohbet başına tek düğmeyle Claude, Codex ve Gemini işçilerine iş devrini aç veya kapat, işleri sade izle.",
   "cmd.turnOn": "Bu sohbette aç",
   "cmd.turnOff": "Açık: bu sohbette kapat",
   "cmd.pending": "Değişiklik çalışan işleri bekliyor",

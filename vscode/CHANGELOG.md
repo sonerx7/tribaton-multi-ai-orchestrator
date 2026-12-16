@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.2.1
+
+- New Marketplace name "Tribaton – Multi-AI Orchestrator", a description that names Codex too, and more search tags. No change in behavior.
+
 ## 4.2.0
 
 - Tribaton button in the editor title bar, next to the Claude Code button. One click turns Tribaton on or off for this Claude Code chat only. Colored icon: on. Grey icon: off. Clock icon: a change is waiting for running jobs.

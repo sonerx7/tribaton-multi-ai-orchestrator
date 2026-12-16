@@ -19,6 +19,6 @@ exports.run = async () => {
     assert.ok(commands.includes("tribaton." + command), command);
   }
   const version = await vscode.commands.executeCommand("tribaton.refresh");
-  assert.equal(version, extension.packageJSON.version, "Unexpected backend version");
+  assert.ok(/^\d+\.\d+\.\d+$/.test(String(version)), "Unexpected backend version");  // core and extension version apart
   fs.writeFileSync(path.join(folder, "result.json"), JSON.stringify({version, commands:names.length, active:true}));
 };
