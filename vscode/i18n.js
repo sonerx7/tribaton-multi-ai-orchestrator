@@ -21,7 +21,7 @@ const strings = {
     pickChat: "Choose another chat…", follow: "Follow the active chat", followDetail: "Remove the pin",
     newChatsOn: "New chats: on", newChatsOff: "New chats: off",
     newChatsOnDetail: "Every chat may delegate until you turn it off", newChatsOffDetail: "A chat delegates only after you turn it on",
-    dashboard: "Open the dashboard", dashboardDetail: "This chat's settings in the Tribaton window",
+    dashboard: "Open the dashboard", dashboardDetail: "Jobs, workers and this chat's settings, in a VS Code tab",
     stopAll: "Stop Tribaton (all chats)", startAll: "Start Tribaton", refresh: "Refresh",
     extSettings: "Extension settings",
     pickTitle: "Tribaton · chat for this window", pickPlaceholder: "Chat title or id",
@@ -36,6 +36,9 @@ const strings = {
     notFound: "Tribaton was not found. Install it, or set tribaton.scriptPath.", install: "Install Tribaton",
     tooOld: "Tribaton 4.1 or later is required.", needNewer: "Tribaton 4.2 or later is needed for this.",
     installTerminal: "Tribaton install", installNote: "Review the commands in the terminal, then press Enter.",
+    lead_claude: "Claude", lead_codex: "Codex",
+    newChatWith: "New chat · {0} leads", newChatDetail: "Tribaton turns on in it",
+    armed: "New {0} chat: Tribaton turns on when you send its first message", leadMissing: "The {0} extension is not installed.",
     error: "Tribaton · {0}"
   },
   tr: {
@@ -58,7 +61,7 @@ const strings = {
     pickChat: "Başka sohbet seç…", follow: "Aktif sohbeti izle", followDetail: "Sabitlemeyi kaldır",
     newChatsOn: "Yeni sohbetler: açık", newChatsOff: "Yeni sohbetler: kapalı",
     newChatsOnDetail: "Kapatana kadar her sohbet iş devredebilir", newChatsOffDetail: "Sohbet yalnızca sen açınca iş devreder",
-    dashboard: "Paneli aç", dashboardDetail: "Tribaton penceresinde bu sohbetin ayarları",
+    dashboard: "Paneli aç", dashboardDetail: "İşler, işçiler ve bu sohbetin ayarları, VS Code sekmesinde",
     stopAll: "Tribaton'u durdur (tüm sohbetler)", startAll: "Tribaton'u başlat", refresh: "Yenile",
     extSettings: "Eklenti ayarları",
     pickTitle: "Tribaton · bu pencerenin sohbeti", pickPlaceholder: "Sohbet başlığı veya kimliği",
@@ -74,6 +77,9 @@ const strings = {
     notFound: "Tribaton bulunamadı. Kur veya tribaton.scriptPath ayarını gir.", install: "Tribaton'u kur",
     tooOld: "Tribaton 4.1 veya üstü gerekli.", needNewer: "Bunun için Tribaton 4.2 veya üstü gerekli.",
     installTerminal: "Tribaton kurulumu", installNote: "Terminaldeki komutları kontrol et, sonra Enter'a bas.",
+    lead_claude: "Claude", lead_codex: "Codex",
+    newChatWith: "Yeni sohbet · lider {0}", newChatDetail: "Tribaton bu sohbette açık başlar",
+    armed: "Yeni {0} sohbeti: ilk mesajını gönderince Tribaton açılır", leadMissing: "{0} eklentisi kurulu değil.",
     error: "Tribaton · {0}"
   }
 };

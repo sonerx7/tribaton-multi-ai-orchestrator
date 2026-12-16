@@ -16,6 +16,8 @@ const codex = fs.mkdtempSync(path.join(os.tmpdir(), "tribaton-codex-"));
 process.env.TRIBATON_HOME = home;
 process.env.CLAUDE_CONFIG_DIR = claude;
 process.env.CODEX_HOME = codex;
+const port = 20000 + Math.floor(Math.random() * 20000);  // never the user's own dashboard port
+process.env.TRIBATON_PORT = String(port);
 const script = path.resolve(__dirname, "../tribaton.py");
 const root = path.dirname(script);
 const settings = {scriptPath: script, startOnEnable: false, language: "en", editorButton: true, statusBar: true};
@@ -62,7 +64,7 @@ function thread(id, source, minutesAgo) {
 thread(C, "vscode", 60);
 thread(W, "exec", 0);
 
-const handlers = {}, subscriptions = [], context = {}, events = {};
+const handlers = {}, subscriptions = [], context = {}, events = {}, executed = [], panels = [];
 const bar = {visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {}};
 let choice = [], warnings = [], errors = [], infos = [], tab, picks = [];
 const noop = () => ({dispose() {}});
@@ -73,10 +75,15 @@ class MarkdownString {
 }
 const fake = {
   StatusBarAlignment: {Right: 2}, ProgressLocation: {Notification: 15}, QuickPickItemKind: {Separator: -1},
-  MarkdownString, env: {language: "en"},
+  MarkdownString, ViewColumn: {Active: -1},
+  Uri: {parse: s => s, joinPath: (...parts) => parts.join("/")},
+  env: {language: "en", asExternalUri: async uri => uri},
+  extensions: {getExtension: id => ["anthropic.claude-code", "openai.chatgpt"].includes(id) ? {id} : undefined},
   commands: {
     registerCommand(key, fn) { handlers[key] = fn; return noop(); },
-    async executeCommand(name, key, value) { if (name === "setContext") context[key] = value; }
+    async executeCommand(name, key, value) {
+      if (name === "setContext") context[key] = value; else executed.push(name);
+    }
   },
   workspace: {
     getConfiguration: () => config, workspaceFolders: [{uri: {scheme: "file", fsPath: root}}],
@@ -86,6 +93,11 @@ const fake = {
     tabGroups: {get activeTabGroup() { return {activeTab: tab}; },
                 onDidChangeTabs: on("tabs"), onDidChangeTabGroups: noop},
     createStatusBarItem(key, align) { assert.equal(align, 2); return bar; },
+    createWebviewPanel(type, title, column, options) {
+      const panel = {type, title, options, webview: {html: ""}, reveal() {}, dispose() {}, onDidDispose: noop};
+      panels.push(panel);
+      return panel;
+    },
     onDidChangeWindowState: noop,
     setStatusBarMessage(text) { infos.push(text); return noop(); },
     async withProgress(_, task) { return task(); },
@@ -134,7 +146,7 @@ async function test() {
 
   await run(["chat", "--default", "off"]);
   const state = {};
-  env.module.exports.activate({subscriptions, workspaceState: {
+  env.module.exports.activate({subscriptions, extensionUri: "ext", workspaceState: {
     get: k => state[k], update: async (k, v) => { state[k] = v; }
   }});
   assert.equal(await handlers["tribaton.refresh"](), (await run(["chat", "--list"])).version);
@@ -214,6 +226,30 @@ async function test() {
   assert.equal(picks[0], "Tribaton · chat for this window");
   assert.equal((await status(A)).enabled, true);
 
+  // a new chat started from the menu with Codex as lead turns on when it shows up
+  choice = [/New chat · Codex leads/];
+  await handlers["tribaton.menu"]();
+  assert.equal(executed.pop(), "chatgpt.newCodexPanel");
+  const D = "01a27e25-dddd-7db1-a897-921a9e45d7da";
+  thread(D, "vscode", 0);
+  events.tabs();
+  await sleep(1500);
+  assert.equal((await status(D)).enabled, true);
+  await handlers["tribaton.newClaudeChat"]();
+  assert.equal(executed.pop(), "claude-vscode.editor.open");
+
+  // the dashboard opens in a VS Code tab, served by the local Tribaton server
+  const shown = await handlers["tribaton.dashboard"]();
+  assert.deepEqual(errors, []);
+  assert.equal(panels.length, 1);
+  assert.equal(JSON.stringify(shown.options.portMapping), JSON.stringify([{webviewPort: port, extensionHostPort: port}]));
+  const src = /<iframe src="([^"]+)"/.exec(shown.webview.html)[1].replace(/&amp;/g, "&");
+  assert.ok(src.startsWith("http://127.0.0.1:" + port + "/?tab=settings&session="), src);
+  assert.ok(src.endsWith("&lang=en"), src);
+  assert.equal((await fetch(src)).status, 200);
+  await handlers["tribaton.dashboard"]();
+  assert.equal(panels.length, 1, "the dashboard tab is reused");
+
   // new chats default
   choice = [/New chats: off/];
   await handlers["tribaton.menu"]();
@@ -224,7 +260,8 @@ async function test() {
   assert.equal(i18n.make("tr")("running", 2), "2 çalışıyor");
   console.log("VS Code command integration passed");
 }
-test().catch(err => { console.error(err); process.exitCode = 1; }).finally(() => {
+test().catch(err => { console.error(err); process.exitCode = 1; }).finally(async () => {
+  await client.invoke(config, ["ui", "--stop"]).catch(() => {});
   for (const item of subscriptions) item.dispose();
   fs.rmSync(home, {recursive: true, force: true});
   fs.rmSync(claude, {recursive: true, force: true});

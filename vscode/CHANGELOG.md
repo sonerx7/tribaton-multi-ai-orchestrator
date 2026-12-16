@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.3.0
+
+- The dashboard opens in a VS Code tab instead of a browser window; the local server starts if needed (`tribaton.dashboardIn`: `vscode` or `browser`).
+- New chat with a chosen lead: "New chat · Claude leads" and "New chat · Codex leads" in the menu and the command palette. Tribaton turns on in that chat when you send its first message (within 10 minutes).
+
 ## 4.2.1
 
 - New Marketplace name "Tribaton – Multi-AI Orchestrator", a description that names Codex too, and more search tags. No change in behavior.

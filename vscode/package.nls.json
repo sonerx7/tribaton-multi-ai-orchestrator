@@ -7,7 +7,7 @@
   "cmd.menu": "Chat controls",
   "cmd.select": "Choose another chat",
   "cmd.follow": "Follow the active chat",
-  "cmd.dashboard": "Open the dashboard for this chat",
+  "cmd.dashboard": "Open the dashboard",
   "cmd.settings": "Open the dashboard for this chat",
   "cmd.install": "Install Tribaton",
   "cmd.refresh": "Refresh",
@@ -17,5 +17,10 @@
   "cfg.language": "Language of the menus and messages.",
   "cfg.language.auto": "Follow VS Code's display language",
   "cfg.scriptPath": "Absolute path to tribaton.py. Leave empty to find the standard install.",
-  "cfg.pythonPath": "Absolute path to a Python 3.9+ executable. Leave empty to use python from PATH."
+  "cfg.pythonPath": "Absolute path to a Python 3.9+ executable. Leave empty to use python from PATH.",
+  "cmd.newClaude": "New chat with Claude as lead",
+  "cmd.newCodex": "New chat with Codex as lead",
+  "cfg.dashboardIn": "Where the dashboard opens.",
+  "cfg.dashboardIn.vscode": "In a VS Code editor tab",
+  "cfg.dashboardIn.browser": "In a browser window"
 }

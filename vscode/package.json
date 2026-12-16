@@ -2,7 +2,7 @@
   "name": "tribaton",
   "displayName": "Tribaton – Multi-AI Orchestrator",
   "publisher": "sonerx7",
-  "version": "4.2.1",
+  "version": "4.3.0",
   "description": "%description%",
   "icon": "media/icon.png",
   "license": "SEE LICENSE IN LICENSE",
@@ -115,6 +115,16 @@
         "category": "Tribaton"
       },
       {
+        "command": "tribaton.newClaudeChat",
+        "title": "%cmd.newClaude%",
+        "category": "Tribaton"
+      },
+      {
+        "command": "tribaton.newCodexChat",
+        "title": "%cmd.newCodex%",
+        "category": "Tribaton"
+      },
+      {
         "command": "tribaton.settings",
         "title": "%cmd.settings%",
         "category": "Tribaton"
@@ -176,6 +186,19 @@
           "type": "boolean",
           "default": true,
           "description": "%cfg.startOnEnable%"
+        },
+        "tribaton.dashboardIn": {
+          "type": "string",
+          "enum": [
+            "vscode",
+            "browser"
+          ],
+          "default": "vscode",
+          "enumDescriptions": [
+            "%cfg.dashboardIn.vscode%",
+            "%cfg.dashboardIn.browser%"
+          ],
+          "description": "%cfg.dashboardIn%"
         },
         "tribaton.language": {
           "type": "string",

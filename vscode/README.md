@@ -34,7 +34,8 @@ Click the status bar item to:
 - apply or cancel a waiting change
 - choose another chat, or follow the active chat
 - set new chats on or off
-- open the Tribaton dashboard (chat settings)
+- start a new chat with Claude or Codex as lead; Tribaton turns on in it when you send its first message
+- open the Tribaton dashboard (jobs, workers, this chat's settings) in a VS Code tab
 - stop Tribaton (all chats) or start it
 - refresh
 
@@ -58,6 +59,7 @@ Not installed yet? Run the command **Tribaton: Install Tribaton**. It opens a te
 | `tribaton.editorButton` | true | Show the title-bar button |
 | `tribaton.statusBar` | true | Show the status bar item |
 | `tribaton.startOnEnable` | true | Start Tribaton when you turn a chat on |
+| `tribaton.dashboardIn` | vscode | Open the dashboard in a VS Code tab (`vscode`) or a browser window (`browser`) |
 | `tribaton.language` | auto | `auto`, `en` or `tr` |
 
 ## Privacy
@@ -79,7 +81,7 @@ Tribaton, tek bir lider AI sohbetinin (örneğin Claude Code) işleri Claude, Co
 - **Başlık çubuğu düğmesi:** Claude Code düğmesinin yanındaki Tribaton düğmesi, yalnızca bu Claude Code sohbeti için Tribaton'u açar veya kapatır. Renkli simge: açık. Gri: kapalı. Saat: çalışan işler bitince uygulanacak bir değişiklik bekliyor.
 - **"Bu sohbet" nasıl bulunur:** Aktif sekme bir Claude Code sohbetiyse sekme başlığı sohbet başlığıyla eşleşir. Değilse (kenar çubuğu) bu klasörde en son yazdığınız sohbet seçilir. Durum çubuğu ipucu hangi sohbeti yönettiğini her zaman yazar. "Başka sohbet seç" bu pencere için sabitler, "Aktif sohbeti izle" sabitlemeyi kaldırır.
 - **Yeni sohbetler:** "Yeni sohbetler: kapalı" seçiliyse kapalı başlar; "açık" ise siz kapatmadıkça her sohbet iş devredebilir. Menüden veya `tribaton chat --default off|on` ile değişir. Sohbeti açmak, çalışmıyorsa Tribaton'u başlatır (`tribaton.startOnEnable`).
-- **Menü:** Aç/kapat, bu sohbetin profili (Auto, Economy, Balanced, Quality), bekleyen değişikliği uygula veya iptal et, sohbet seç, yeni sohbet varsayılanı, Tribaton panelini aç, Tribaton'u durdur/başlat, yenile.
+- **Menü:** Aç/kapat, bu sohbetin profili, bekleyen değişikliği uygula veya iptal et, sohbet seç, yeni sohbet varsayılanı, lider Claude veya Codex ile yeni sohbet (ilk mesajda Tribaton açılır), Tribaton paneli (VS Code sekmesinde), Tribaton'u durdur/başlat, yenile.
 - **Çalışan işler:** Değişiklik sırasında iş varsa "Bitince uygula" (önerilen) veya "Yeni işlere şimdi uygula" seçilir. Çalışan işler asla durdurulmaz.
 - **Gereksinimler:** Tribaton 4.2+ ve Python 3.9+; sohbetler için Claude Code veya Codex eklentisi. **Tribaton: Install Tribaton** komutu kurulum komutlarını terminale yazar ama çalıştırmaz; inceleyip Enter'a basarsınız.
 - **Gizlilik:** Eklenti model çağırmaz, ağa veri göndermez. Hangi sohbette olduğunuzu bulmak için açık klasörün sohbetlerinden yalnızca başlığı ve son mesaj zamanını okur: Claude Code için `~/.claude/projects`, Codex için son üç haftanın `~/.codex/sessions` kayıtları (Codex başlık saklamadığı için ilk mesajın ilk kelimeleri başlık olur). Başka bir şey tutmaz, hiçbir yere göndermez. Tribaton durumu `~/.tribaton` içindedir.

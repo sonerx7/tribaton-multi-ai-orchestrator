@@ -7,7 +7,7 @@
   "cmd.menu": "Sohbet kontrolleri",
   "cmd.select": "Başka sohbet seç",
   "cmd.follow": "Aktif sohbeti izle",
-  "cmd.dashboard": "Bu sohbetin panelini aç",
+  "cmd.dashboard": "Paneli aç",
   "cmd.settings": "Bu sohbetin panelini aç",
   "cmd.install": "Tribaton'u kur",
   "cmd.refresh": "Yenile",
@@ -17,5 +17,10 @@
   "cfg.language": "Menü ve mesajların dili.",
   "cfg.language.auto": "VS Code görüntü dilini izle",
   "cfg.scriptPath": "tribaton.py dosyasının tam yolu. Boşsa standart kurulum bulunur.",
-  "cfg.pythonPath": "Python 3.9+ yürütülebilir dosyasının tam yolu. Boşsa PATH'teki python kullanılır."
+  "cfg.pythonPath": "Python 3.9+ yürütülebilir dosyasının tam yolu. Boşsa PATH'teki python kullanılır.",
+  "cmd.newClaude": "Lider Claude ile yeni sohbet",
+  "cmd.newCodex": "Lider Codex ile yeni sohbet",
+  "cfg.dashboardIn": "Panelin açılacağı yer.",
+  "cfg.dashboardIn.vscode": "VS Code editör sekmesinde",
+  "cfg.dashboardIn.browser": "Tarayıcı penceresinde"
 }

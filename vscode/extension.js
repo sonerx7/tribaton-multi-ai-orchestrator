@@ -5,6 +5,7 @@
 const vscode = require("vscode");
 const fs = require("node:fs");
 const path = require("node:path");
+const {URL} = require("node:url");
 const client = require("./client");
 const chats = require("./chats");
 const i18n = require("./i18n");
@@ -13,6 +14,12 @@ const REPO = "https://github.com/sonerx7/tribaton-multi-ai-orchestrator.git";
 const PIN = "tribaton.pinnedChat";
 const POLL_MS = 8000;           // refresh while this chat has jobs in flight
 const AMBIGUOUS_MS = 10 * 60000; // two chats used within this window: ask before switching one
+const ARM_MS = 10 * 60000;       // a new chat started from the menu is turned on if it shows up within this time
+// The lead AIs a new chat can be started with: their extension, and its "new chat" commands in order of preference.
+const LEADS = {
+  claude: {extension: "anthropic.claude-code", commands: ["claude-vscode.editor.open", "claude-vscode.newConversation"]},
+  codex: {extension: "openai.chatgpt", commands: ["chatgpt.newCodexPanel", "chatgpt.newChat"]}
+};
 
 function activate(context) {
   const {window, workspace, commands} = vscode;
@@ -24,7 +31,7 @@ function activate(context) {
   bar.command = "tribaton.menu";
   let pinned = context.workspaceState.get(PIN);
   let data, problem, list = [], target = {chat: undefined, source: "none"};
-  let generation = 0, poll, homeWatcher, homeWatched, disposed = false;
+  let generation = 0, poll, homeWatcher, homeWatched, disposed = false, armed, panel;
   const timers = {}, chatWatchers = new Map(), keys = {};
 
   const run = (args, input, timeout) => client.invoke(config(), args, input, timeout);
@@ -91,6 +98,7 @@ function activate(context) {
     const tab = activeTab();
     target = chats.resolve(list, {pinned, activeTab: chats.isClaudeTab(tab) ? tab.label : undefined,
                                   tabId: chats.codexTabId(tab, list)});
+    claimNewChat();
     watchChats();
     draw();
     schedulePoll();
@@ -313,10 +321,71 @@ function activate(context) {
     await refresh();
   }
 
+  // The Tribaton dashboard in an editor tab (or the browser, by setting). The local server starts if needed.
   async function dashboard() {
     if (!await ready()) return;
     const id = target.chat && target.chat.id;
-    await run(["ui", "--settings", ...(id ? ["--session=" + id] : [])], undefined, 60000);
+    const args = ["ui", "--settings", ...(id ? ["--session=" + id] : [])];
+    if (config().get("dashboardIn") === "browser") return run(args, undefined, 60000);
+    const url = String(await run([...args, "--no-window"], undefined, 60000)).trim().split(/\r?\n/).pop();
+    const parsed = /^http:\/\/127\.0\.0\.1:(\d+)\//.exec(url);
+    if (!parsed) throw new Error("unexpected dashboard address: " + url.slice(0, 80));
+    const port = Number(parsed[1]);
+    const src = String(await vscode.env.asExternalUri(vscode.Uri.parse(url + (url.includes("?") ? "&" : "?") +
+                                                                        "lang=" + t.lang)));
+    if (!panel) {
+      panel = window.createWebviewPanel("tribaton.dashboard", "Tribaton", vscode.ViewColumn.Active,
+        {enableScripts: true, retainContextWhenHidden: true, portMapping: [{webviewPort: port, extensionHostPort: port}]});
+      panel.iconPath = {light: vscode.Uri.joinPath(context.extensionUri, "media", "on-light.svg"),
+                        dark: vscode.Uri.joinPath(context.extensionUri, "media", "on-dark.svg")};
+      panel.onDidDispose(() => { panel = undefined; });
+    } else {
+      panel.reveal();
+    }
+    const origin = new URL(src).origin;
+    panel.webview.html = `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${origin}; style-src 'unsafe-inline';">
+<style>html,body{margin:0;padding:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%}</style>
+</head><body><iframe src="${src.replace(/"/g, "&quot;")}" title="Tribaton"></iframe></body></html>`;
+    return panel;
+  }
+
+  // ---------------------------------------------------------------------------------------------- new chat by lead
+  function leadsInstalled() {
+    return Object.keys(LEADS).filter(id => vscode.extensions && vscode.extensions.getExtension(LEADS[id].extension));
+  }
+
+  // Open a new chat of this lead; the next new chat of that lead in this window's folders is turned on.
+  async function newChat(lead) {
+    armed = {lead, at: Date.now(), known: new Set(list.map(c => c.id))};
+    let opened = false, last;
+    for (const command of LEADS[lead].commands) {
+      try {
+        await commands.executeCommand(command);
+        opened = true;
+        break;
+      } catch (e) { last = e; }
+    }
+    if (!opened) {
+      armed = undefined;
+      throw new Error(t("leadMissing", t("lead_" + lead)) + (last ? " (" + last.message + ")" : ""));
+    }
+    window.setStatusBarMessage("$(organization) " + t("armed", t("lead_" + lead)), 10000);
+  }
+
+  function claimNewChat() {
+    if (!armed) return;
+    if (Date.now() - armed.at > ARM_MS) { armed = undefined; return; }
+    const fresh = list.find(c => c.lead === armed.lead && !armed.known.has(c.id));
+    if (!fresh) return;
+    armed = undefined;
+    (async () => {
+      if (!data) return;
+      if (!data.hooks && config().get("startOnEnable") !== false) await startAll();
+      const row = rowFor(fresh);
+      if (!row.chat.enabled && !await apply(row, {enabled: true})) return;
+      announce(fresh, t("turnedOn", nameOf(fresh)));
+    })().catch(e => window.showErrorMessage(t("error", e.message)));
   }
 
   // Quick pick of chats; returns {chat} or undefined.
@@ -403,6 +472,11 @@ function activate(context) {
                   description: off ? t("newChatsOffDetail") : t("newChatsOnDetail"),
                   go: () => setNewChats(off ? "on" : "off")});
     }
+    items.push({kind: vscode.QuickPickItemKind && vscode.QuickPickItemKind.Separator, label: ""});
+    for (const lead of leadsInstalled()) {
+      items.push({label: "$(add) " + t("newChatWith", t("lead_" + lead)), description: t("newChatDetail"),
+                  go: () => newChat(lead)});
+    }
     items.push({label: "$(dashboard) " + t("dashboard"), description: t("dashboardDetail"), go: dashboard},
                data.hooks ? {label: "$(debug-stop) " + t("stopAll"), go: stopAll}
                           : {label: "$(debug-start) " + t("startAll"), go: startAll},
@@ -434,6 +508,8 @@ function activate(context) {
   register("follow", follow);
   register("settings", dashboard);
   register("dashboard", dashboard);
+  register("newClaudeChat", () => newChat("claude"));
+  register("newCodexChat", () => newChat("codex"));
   register("install", install);
   register("refresh", refresh);
 
@@ -455,6 +531,7 @@ function activate(context) {
       for (const w of chatWatchers.values()) w.close();
       for (const k of Object.keys(timers)) clearTimeout(timers[k]);
       clearTimeout(poll);
+      if (panel) panel.dispose();
     }});
   draw();
   refresh().catch(() => {});
